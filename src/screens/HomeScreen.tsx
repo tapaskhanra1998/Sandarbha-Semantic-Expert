@@ -1,5 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, BookOpen, Compass, HelpCircle, LineChart, LogIn, Search } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Compass,
+  HelpCircle,
+  LineChart,
+  LogIn,
+  Search,
+} from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, MeaningRecord, WordRecord } from '../../shared/types.js';
 import type { QuizSessionConfig, ScreenId } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
@@ -26,6 +36,7 @@ export function HomeScreen({
   onStartQuiz,
 }: HomeScreenProps) {
   const [searchInput, setSearchInput] = useState('');
+  const [guideOpen, setGuideOpen] = useState(true);
   const { user, isAdmin, signingIn, signInWithGoogle } = useAuth();
 
   const uniqueCompletedIds = new Set(attempts.map((a) => a.mcq_id));
@@ -223,6 +234,74 @@ export function HomeScreen({
           </p>
           <p className="mt-1 text-xs text-slate-500">{meanings.length} lexicon senses</p>
         </div>
+      </section>
+
+      {/* Short How-to-Use Guideline */}
+      <section
+        aria-label="How to use Sandarbha"
+        className="rounded-xl border border-slate-200 bg-white p-4 sm:p-6"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-slate-900">
+              How to Use Sandarbha
+            </h2>
+            <p className="text-xs text-slate-500">
+              Quick 4-step guide to learning Sanskrit words through sentence context
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setGuideOpen((prev) => !prev)}
+            aria-expanded={guideOpen}
+            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {guideOpen ? (
+              <>
+                Hide Guide
+                <ChevronUp className="h-3.5 w-3.5" />
+              </>
+            ) : (
+              <>
+                Show Guide
+                <ChevronDown className="h-3.5 w-3.5" />
+              </>
+            )}
+          </button>
+        </div>
+
+        {guideOpen && (
+          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#1E40AF]">01. Explore a Word</p>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Search any Devanagari or IAST headword to compare its Amarakosha and Sanskrit
+                WordNet senses.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#1E40AF]">02. Read Context Clues</p>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Open <strong>Learn by Context</strong> to see how surrounding words and grammar
+                narrow down the meaning.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#B45309]">03. Take the Quiz</p>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Tap the highlighted <strong>Quiz</strong> button, pick the best sense, and use{' '}
+                <em>Hide Translation</em> to test yourself.
+              </p>
+            </div>
+            <div className="space-y-1">
+              <p className="text-xs font-semibold text-[#1E40AF]">04. Check Why &amp; Sync</p>
+              <p className="text-xs leading-relaxed text-slate-600">
+                Read why each option fits or fails, and sign in with Google to save accuracy and
+                review difficult words.
+              </p>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 4 Core Learning Pillars (from proposed app design) */}
