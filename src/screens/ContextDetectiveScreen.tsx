@@ -1,0 +1,299 @@
+import { useMemo, useState } from 'react';
+import { CheckCircle2, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
+import type { QuizSessionConfig } from '../types/app.js';
+import { SentenceHighlight } from '../components/SentenceHighlight.js';
+
+import { buildQuizDeck, getDifficultWordIds } from '../utils/quizDeck.js';
+
+interface ContextDetectiveScreenProps {
+  words: WordRecord[];
+  verifiedMcqs: HydratedMcq[];
+  attempts: LearnerAttempt[];
+  sessionConfig: QuizSessionConfig;
+  currentIndex: number;
+  onChangeSessionConfig: (config: QuizSessionConfig) => void;
+  onChangeIndex: (index: number) => void;
+  onSubmitAttempt: (mcq: HydratedMcq, selectedIndex: number) => void;
+}
+
+export function ContextDetectiveScreen({
+  words,
+  verifiedMcqs,
+  attempts,
+  sessionConfig,
+  currentIndex,
+  onChangeSessionConfig,
+  onChangeIndex,
+  onSubmitAttempt,
+}: ContextDetectiveScreenProps) {
+  const [selectedOption, setSelectedOption] = useState<number | null>(null);
+  const [showTranslation, setShowTranslation] = useState(true);
+  const [showClueHint, setShowClueHint] = useState(false);
+
+  const difficultWordIds = useMemo(() => getDifficultWordIds(attempts), [attempts]);
+
+  const deck = useMemo(
+    () => buildQuizDeck(verifiedMcqs, sessionConfig, attempts),
+    [verifiedMcqs, sessionConfig, attempts]
+  );
+
+  const safeIndex = Math.min(currentIndex, Math.max(0, deck.length - 1));
+  const activeMcq = deck[safeIndex];
+  const progressPct = deck.length > 0 ? Math.round(((safeIndex + 1) / deck.length) * 100) : 0;
+
+  const handleResetSelection = () => {
+    setSelectedOption(null);
+    setShowClueHint(false);
+  };
+
+  const handleCheckAnswer = () => {
+    if (!activeMcq || selectedOption === null) return;
+    onSubmitAttempt(activeMcq, selectedOption);
+    setSelectedOption(null);
+    setShowClueHint(false);
+  };
+
+  const handleSwitchMode = (nextConfig: QuizSessionConfig) => {
+    setSelectedOption(null);
+    setShowClueHint(false);
+    onChangeSessionConfig(nextConfig);
+    onChangeIndex(0);
+  };
+
+  if (!activeMcq) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+        No verified questions found for this selection.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Deck Filter Controls */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-xs font-medium text-slate-500">Context Detective</p>
+          <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
+            Interactive Context Quiz
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Select the meaning of the highlighted word that fits the sentence&apos;s contextual and grammatical clues.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => handleSwitchMode({ mode: 'demo10' })}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sessionConfig.mode === 'demo10'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Demo 10
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchMode({ mode: 'all100' })}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sessionConfig.mode === 'all100'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              All {verifiedMcqs.length} MCQs
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchMode({ mode: 'difficult' })}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                sessionConfig.mode === 'difficult'
+                  ? 'bg-white text-slate-900 shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Difficult ({difficultWordIds.size})
+            </button>
+          </div>
+
+          <select
+            aria-label="Filter quiz by Sanskrit word"
+            value={sessionConfig.mode === 'word' ? sessionConfig.wordId ?? '' : ''}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (!val) {
+                handleSwitchMode({ mode: 'demo10' });
+              } else {
+                handleSwitchMode({ mode: 'word', wordId: val });
+              }
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+          >
+            <option value="">Filter by Word…</option>
+            {words.map((w) => (
+              <option key={w.word_id} value={w.word_id}>
+                {w.word} ({w.transliteration})
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Main Quiz Workspace */}
+      <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6">
+        {/* Progress Header */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span className="font-medium text-slate-700">
+              {activeMcq.mcq_id === 'Q001' ? 'Demo Question · ' : ''}
+              Question <span className="font-mono-tabular">{safeIndex + 1}</span> of{' '}
+              <span className="font-mono-tabular">{deck.length}</span>
+            </span>
+            <span className="font-mono-tabular">
+              {activeMcq.mcq_id} · {activeMcq.difficulty} · {progressPct}%
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className="h-full rounded-full bg-[#1E40AF] transition-all duration-200"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Sanskrit Sentence Stage */}
+        <div className="space-y-3 border-y border-slate-200 py-6">
+          <p className="text-2xl leading-relaxed text-slate-900 sm:text-[26px]">
+            <SentenceHighlight sentence={activeMcq.sentence_sa} target={activeMcq.target_word} />
+          </p>
+
+          {showTranslation ? (
+            <p className="text-base text-slate-600">{activeMcq.translation_en}</p>
+          ) : (
+            <p className="text-sm italic text-slate-400">Translation hidden for self-challenge.</p>
+          )}
+
+          <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setShowTranslation((v) => !v)}
+              className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+            >
+              {showTranslation ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {showTranslation ? 'Hide English Translation' : 'Show English Translation'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowClueHint((v) => !v)}
+              className="inline-flex items-center gap-1.5 font-medium text-[#1E40AF] hover:underline cursor-pointer"
+            >
+              {showClueHint ? 'Hide Context Hint' : 'Show Context Clue Hint'}
+            </button>
+          </div>
+
+          {showClueHint && (
+            <div className="mt-2 rounded-lg border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-700">
+              <span className="font-medium text-slate-900">Clue Words:</span>{' '}
+              <span className="font-sa font-medium">{activeMcq.explanation.context_clue_sa}</span>{' '}
+              — {activeMcq.explanation.context_clue_en}
+            </div>
+          )}
+        </div>
+
+        {/* Question Prompt & Options */}
+        <div className="space-y-4">
+          <h2 className="font-display text-lg font-semibold text-slate-900">
+            What does <span className="font-sa text-[#1E40AF]">{activeMcq.target_word}</span> mean
+            in this sentence?
+          </h2>
+
+          <div className="space-y-2.5" role="radiogroup" aria-label="Meaning options">
+            {activeMcq.options.map((opt, idx) => {
+              const isSelected = selectedOption === idx;
+              const letter = ['A', 'B', 'C', 'D'][idx];
+              return (
+                <button
+                  key={`${activeMcq.mcq_id}-opt-${idx}`}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() => setSelectedOption(idx)}
+                  className={`flex w-full items-center justify-between rounded-lg border px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-medium'
+                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    <span
+                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border font-mono-tabular text-xs ${
+                        isSelected
+                          ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
+                          : 'border-slate-300 text-slate-500'
+                      }`}
+                    >
+                      {letter}
+                    </span>
+                    <span>{opt}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Action Footer */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={selectedOption === null}
+              onClick={handleCheckAnswer}
+              className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <CheckCircle2 className="h-4 w-4" />
+              Check Answer
+            </button>
+            <button
+              type="button"
+              onClick={handleResetSelection}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Reset
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs">
+            <button
+              type="button"
+              disabled={safeIndex === 0}
+              onClick={() => {
+                setSelectedOption(null);
+                onChangeIndex(Math.max(0, safeIndex - 1));
+              }}
+              className="rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Prev
+            </button>
+            <button
+              type="button"
+              disabled={safeIndex >= deck.length - 1}
+              onClick={() => {
+                setSelectedOption(null);
+                onChangeIndex(Math.min(deck.length - 1, safeIndex + 1));
+              }}
+              className="rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Skip
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

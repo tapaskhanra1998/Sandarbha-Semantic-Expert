@@ -1,0 +1,615 @@
+import { useState, type ChangeEvent } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  Upload,
+} from 'lucide-react';
+import type {
+  EditorialDataset,
+  HydratedMcq,
+  ImportValidationResult,
+  VerificationStatus,
+} from '../../shared/types.js';
+
+interface DatasetAdminScreenProps {
+  dataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
+  onRefreshDataset: (next: EditorialDataset & { hydratedMcqs: HydratedMcq[] }) => void;
+}
+
+type SheetTab = 'Words' | 'Meanings' | 'Sentences' | 'MCQs' | 'Explanations' | 'Review';
+
+const SAMPLE_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
+Q103,W007,शास्त्र,śāstra,शास्त्रम्,सङ्गीतशास्त्रं सप्तस्वराणां नियमं वर्णयति।,Musicology describes the rules of the seven musical notes.,Branch of systematic science/art,Iron sword,Tax,Gambling die,0,Foundational,Sanskrit WordNet,6421,सङ्गीत- … सप्तस्वराणां नियमम्,music + rules of seven notes,Compound सङ्गीतशास्त्रम् denoting a systematic discipline.,Combined with सङ्गीत (music) and rules of the seven notes it denotes the discipline of musicology.,pending`;
+
+export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminScreenProps) {
+  const [activeSheet, setActiveSheet] = useState<SheetTab>('Review');
+  const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('all');
+  const [sheetUrl, setSheetUrl] = useState('');
+  const [csvText, setCsvText] = useState('');
+  const [validation, setValidation] = useState<ImportValidationResult | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
+  const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'pending').length;
+
+  const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCsvText(reader.result);
+        setStatusMessage(`Loaded file "${file.name}". Click "Validate Import" to inspect rows.`);
+        setErrorMessage(null);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleValidate = async () => {
+    setBusy(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const resp = await fetch('/api/dataset/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csvText, sheetUrl }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setErrorMessage(data.error || 'Failed to validate CSV/Google Sheet.');
+        setValidation(null);
+      } else {
+        setValidation(data);
+        setStatusMessage(
+          `Validated ${data.validRows} valid rows (${data.skippedRows} skipped, ${data.issues.length} notices).`
+        );
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Validation request failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublishImport = async () => {
+    if (!validation) return;
+    setBusy(true);
+    setErrorMessage(null);
+    try {
+      const resp = await fetch('/api/dataset/publish', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          meanings: validation.previewMeanings,
+          mcqs: validation.previewMcqs,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setErrorMessage(data.error || 'Publish failed.');
+      } else {
+        onRefreshDataset(data);
+        setStatusMessage(
+          `Published ${validation.validRows} entries to the editorial dataset.`
+        );
+        setValidation(null);
+        setCsvText('');
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Publish request failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUpdateReview = async (
+    targetType: 'meaning' | 'mcq',
+    targetId: string,
+    status: VerificationStatus
+  ) => {
+    try {
+      const resp = await fetch('/api/dataset/review', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targetType, targetId, status }),
+      });
+      const data = await resp.json();
+      if (resp.ok) {
+        onRefreshDataset(data);
+        setStatusMessage(`Updated ${targetId} status to "${status}".`);
+      }
+    } catch {
+      setErrorMessage('Could not update verification status.');
+    }
+  };
+
+  const handleDownloadJson = () => {
+    const blob = new Blob([JSON.stringify(dataset, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'sandarbha-editorial-dataset.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredMcqs = dataset.hydratedMcqs.filter((q) =>
+    reviewFilter === 'all' ? true : q.verification_status === reviewFilter
+  );
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-medium text-slate-500">
+            6-Sheet Editorial Architecture · Only Verified MCQs Shown to Learners
+          </p>
+          <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
+            Dataset Management (Admin)
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Import and validate Google Sheets / CSV data, inspect all 6 relational sheets, and
+            approve entries for Context Detective.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleDownloadJson}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Download className="h-3.5 w-3.5" />
+          Export Dataset JSON
+        </button>
+      </div>
+
+      {/* Editorial Status Summary */}
+      <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Words Sheet</p>
+          <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
+            {dataset.words.length}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Meanings Sheet</p>
+          <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
+            {dataset.meanings.length}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Verified Quiz MCQs</p>
+          <p className="mt-1 font-mono-tabular text-xl font-semibold text-emerald-700">
+            {verifiedMcqCount}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-4">
+          <p className="text-xs text-slate-500">Pending Review</p>
+          <p className="mt-1 font-mono-tabular text-xl font-semibold text-amber-700">
+            {pendingMcqCount}
+          </p>
+        </div>
+      </section>
+
+      {/* Import & Validate Panel */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FileSpreadsheet className="h-5 w-5 text-[#1E40AF]" />
+            <h2 className="font-display text-lg font-semibold text-slate-900">
+              Import & Validate Google Sheets / CSV
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setCsvText(SAMPLE_MCQ_CSV);
+              setStatusMessage('Loaded sample MCQ CSV template. Click "Validate Import" to test.');
+              setErrorMessage(null);
+            }}
+            className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+          >
+            Load Sample MCQ Template
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="space-y-2">
+            <label htmlFor="gsheet-url" className="block text-xs font-medium text-slate-700">
+              Google Sheets Link (Optional — public view link)
+            </label>
+            <input
+              id="gsheet-url"
+              type="url"
+              value={sheetUrl}
+              onChange={(e) => setSheetUrl(e.target.value)}
+              placeholder="https://docs.google.com/spreadsheets/d/..."
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <label htmlFor="csv-file" className="block text-xs font-medium text-slate-700">
+              Or Upload Exported .CSV / .TSV File
+            </label>
+            <label
+              htmlFor="csv-file"
+              className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+            >
+              <Upload className="h-4 w-4" />
+              Choose CSV / TSV File
+              <input
+                id="csv-file"
+                type="file"
+                accept=".csv,.tsv,text/csv"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <label htmlFor="csv-paste" className="block text-xs font-medium text-slate-700">
+            Paste CSV or Google Sheets Tab-Separated Data
+          </label>
+          <textarea
+            id="csv-paste"
+            rows={4}
+            value={csvText}
+            onChange={(e) => setCsvText(e.target.value)}
+            placeholder="Paste Word_Entries CSV rows or MCQ sheet rows here..."
+            className="w-full rounded-lg border border-slate-300 p-3 font-mono-tabular text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            disabled={busy || (!csvText.trim() && !sheetUrl.trim())}
+            onClick={handleValidate}
+            className="rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          >
+            {busy ? 'Validating…' : 'Validate Import'}
+          </button>
+
+          {validation && validation.validRows > 0 && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handlePublishImport}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Publish {validation.validRows} Validated Entries
+            </button>
+          )}
+        </div>
+
+        {statusMessage && (
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+            {statusMessage}
+          </p>
+        )}
+        {errorMessage && (
+          <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
+            {errorMessage}
+          </p>
+        )}
+
+        {/* Validation Preview */}
+        {validation && (
+          <div className="space-y-3 border-t border-slate-200 pt-4">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+              <span>
+                Detected Schema: <strong className="text-slate-900">{validation.sheetType}</strong>
+              </span>
+              <span className="font-mono-tabular">Valid: {validation.validRows}</span>
+              <span className="font-mono-tabular">Skipped: {validation.skippedRows}</span>
+              <span className="font-mono-tabular">Notices: {validation.issues.length}</span>
+            </div>
+
+            {validation.issues.length > 0 && (
+              <ul className="max-h-32 overflow-y-auto space-y-1 rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                {validation.issues.map((iss, i) => (
+                  <li key={`${iss.row}-${i}`}>
+                    Row {iss.row} ({iss.field}): {iss.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {validation.previewMcqs.length > 0 && (
+              <div className="overflow-x-auto rounded border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">MCQ ID</th>
+                      <th className="px-3 py-2">Word</th>
+                      <th className="px-3 py-2">Sanskrit Sentence</th>
+                      <th className="px-3 py-2">Correct Meaning</th>
+                      <th className="px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {validation.previewMcqs.map((q) => (
+                      <tr key={q.mcq_id}>
+                        <td className="px-3 py-2 font-mono-tabular">{q.mcq_id}</td>
+                        <td className="px-3 py-2 font-sa">{q.word}</td>
+                        <td className="px-3 py-2 font-sa">{q.sentence_sa}</td>
+                        <td className="px-3 py-2">{q.options[q.correct_index]}</td>
+                        <td className="px-3 py-2">{q.verification_status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {validation.previewMeanings.length > 0 && (
+              <div className="overflow-x-auto rounded border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2">ID</th>
+                      <th className="px-3 py-2">Word</th>
+                      <th className="px-3 py-2">Source</th>
+                      <th className="px-3 py-2">English Gloss</th>
+                      <th className="px-3 py-2">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {validation.previewMeanings.slice(0, 12).map((m) => (
+                      <tr key={m.id}>
+                        <td className="px-3 py-2 font-mono-tabular">{m.entry_id}</td>
+                        <td className="px-3 py-2 font-sa">{m.headword}</td>
+                        <td className="px-3 py-2">{m.source_name}</td>
+                        <td className="px-3 py-2">{m.meaning_en}</td>
+                        <td className="px-3 py-2">{m.verification_status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* 6-Sheet Relational Inspector */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {(['Review', 'MCQs', 'Words', 'Meanings', 'Sentences', 'Explanations'] as SheetTab[]).map(
+              (tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveSheet(tab)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeSheet === tab
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab}
+                </button>
+              )
+            )}
+          </div>
+
+          {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
+            <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+              {(['all', 'pending', 'verified', 'needs_revision'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setReviewFilter(st)}
+                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                    reviewFilter === st
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {st === 'all'
+                    ? 'All'
+                    : st === 'needs_revision'
+                    ? 'Needs Revision'
+                    : st.charAt(0).toUpperCase() + st.slice(1)}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Sheet Tables */}
+        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+          {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">MCQ ID</th>
+                  <th className="px-4 py-3">Word</th>
+                  <th className="px-4 py-3">Sentence & Correct Sense</th>
+                  <th className="px-4 py-3">Source</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3 text-right">Editorial Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredMcqs.map((q) => (
+                  <tr key={q.mcq_id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-mono-tabular font-medium text-slate-700">
+                      {q.mcq_id}
+                    </td>
+                    <td className="px-4 py-3 font-sa text-sm font-semibold text-slate-900">
+                      {q.word}
+                    </td>
+                    <td className="px-4 py-3 max-w-md space-y-1">
+                      <p className="font-sa text-sm text-slate-900">{q.sentence_sa}</p>
+                      <p className="text-slate-600">
+                        Answer: <span className="font-medium">{q.options[q.correct_index]}</span>
+                      </p>
+                    </td>
+                    <td className="px-4 py-3 font-mono-tabular text-slate-600">
+                      {q.source_name} {q.source_ref}
+                    </td>
+                    <td className="px-4 py-3">
+                      {q.verification_status === 'verified' ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Verified
+                        </span>
+                      ) : q.verification_status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-amber-700">
+                          <Clock className="h-3.5 w-3.5" />
+                          Pending
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-medium text-red-700">
+                          <AlertCircle className="h-3.5 w-3.5" />
+                          Needs Revision
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        {q.verification_status !== 'verified' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateReview('mcq', q.mcq_id, 'verified')}
+                            className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {q.verification_status !== 'pending' && (
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateReview('mcq', q.mcq_id, 'pending')}
+                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            Set Pending
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {activeSheet === 'Words' && (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Word ID</th>
+                  <th className="px-4 py-3">Headword</th>
+                  <th className="px-4 py-3">Transliteration</th>
+                  <th className="px-4 py-3">Grammar</th>
+                  <th className="px-4 py-3">Summary</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dataset.words.map((w) => (
+                  <tr key={w.word_id}>
+                    <td className="px-4 py-3 font-mono-tabular">{w.word_id}</td>
+                    <td className="px-4 py-3 font-sa text-base font-semibold">{w.word}</td>
+                    <td className="px-4 py-3">{w.transliteration}</td>
+                    <td className="px-4 py-3 font-sa">{w.grammar_note}</td>
+                    <td className="px-4 py-3 text-slate-600">{w.summary_en}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {activeSheet === 'Meanings' && (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Word / Entry ID</th>
+                  <th className="px-4 py-3">Source & Ref</th>
+                  <th className="px-4 py-3">Headword</th>
+                  <th className="px-4 py-3">English Meaning</th>
+                  <th className="px-4 py-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dataset.meanings.map((m) => (
+                  <tr key={m.id}>
+                    <td className="px-4 py-3 font-mono-tabular">
+                      {m.word_id} · {m.entry_id}
+                    </td>
+                    <td className="px-4 py-3">
+                      {m.source_name} ({m.source_ref})
+                    </td>
+                    <td className="px-4 py-3 font-sa text-sm font-medium">{m.headword}</td>
+                    <td className="px-4 py-3 text-slate-700">{m.meaning_en}</td>
+                    <td className="px-4 py-3">{m.verification_status}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {activeSheet === 'Sentences' && (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Sentence ID</th>
+                  <th className="px-4 py-3">Word ID</th>
+                  <th className="px-4 py-3">Sanskrit Sentence</th>
+                  <th className="px-4 py-3">English Translation</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dataset.sentences.map((s) => (
+                  <tr key={s.sentence_id}>
+                    <td className="px-4 py-3 font-mono-tabular">{s.sentence_id}</td>
+                    <td className="px-4 py-3 font-mono-tabular">{s.word_id}</td>
+                    <td className="px-4 py-3 font-sa text-sm">{s.sentence_sa}</td>
+                    <td className="px-4 py-3 text-slate-600">{s.translation_en}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          {activeSheet === 'Explanations' && (
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Exp ID / MCQ</th>
+                  <th className="px-4 py-3">Context Clue</th>
+                  <th className="px-4 py-3">Grammatical Clue</th>
+                  <th className="px-4 py-3">Why Correct</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dataset.explanations.map((e) => (
+                  <tr key={e.explanation_id}>
+                    <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
+                      {e.explanation_id} · {e.mcq_id}
+                    </td>
+                    <td className="px-4 py-3 font-sa">{e.context_clue_sa}</td>
+                    <td className="px-4 py-3 text-slate-600">{e.grammatical_clue}</td>
+                    <td className="px-4 py-3 text-slate-700">{e.why_correct}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,120 @@
+export type VerificationStatus = 'verified' | 'pending' | 'needs_revision';
+
+export type SourceName = 'Amarakosha' | 'Sanskrit WordNet' | 'Other';
+
+export type DifficultyLevel = 'Foundational' | 'Intermediate' | 'Advanced';
+
+export interface WordRecord {
+  word_id: string;
+  word: string;
+  transliteration: string;
+  grammar_note: string;
+  summary_en: string;
+}
+
+export interface MeaningRecord {
+  id: string;
+  word_id: string;
+  word: string;
+  entry_id: string;
+  source_name: SourceName;
+  source_ref: string;
+  headword: string;
+  meaning_sa: string;
+  meaning_en: string;
+  example_sa: string;
+  source_url: string;
+  verification_status: VerificationStatus;
+}
+
+export interface SentenceRecord {
+  sentence_id: string;
+  word_id: string;
+  target_word: string;
+  sentence_sa: string;
+  translation_en: string;
+  meaning_ref: string;
+  source_name: SourceName;
+  source_ref: string;
+  context_clue_sa: string;
+  context_clue_en: string;
+  grammatical_clue: string;
+}
+
+export interface McqRecord {
+  mcq_id: string;
+  word_id: string;
+  sentence_id: string;
+  target_word: string;
+  sentence_sa: string;
+  translation_en: string;
+  options: [string, string, string, string];
+  correct_index: 0 | 1 | 2 | 3;
+  difficulty: DifficultyLevel;
+  meaning_ref: string;
+  source_name: SourceName;
+  source_ref: string;
+  verification_status: VerificationStatus;
+}
+
+export interface ExplanationRecord {
+  explanation_id: string;
+  mcq_id: string;
+  context_clue_sa: string;
+  context_clue_en: string;
+  grammatical_clue: string;
+  why_correct: string;
+  why_wrong: [string, string, string, string];
+}
+
+export interface ReviewRecord {
+  review_id: string;
+  target_type: 'meaning' | 'mcq';
+  target_id: string;
+  verification_status: VerificationStatus;
+  reviewer: string;
+  comment: string;
+  updated_at: string;
+}
+
+export interface HydratedMcq extends McqRecord {
+  word: string;
+  transliteration: string;
+  explanation: ExplanationRecord;
+}
+
+export interface EditorialDataset {
+  words: WordRecord[];
+  meanings: MeaningRecord[];
+  sentences: SentenceRecord[];
+  mcqs: McqRecord[];
+  explanations: ExplanationRecord[];
+  reviews: ReviewRecord[];
+}
+
+export interface LearnerAttempt {
+  attempt_id: string;
+  mcq_id: string;
+  word_id: string;
+  selected_index: number;
+  correct_index: number;
+  is_correct: boolean;
+  timestamp: string;
+}
+
+export interface ValidationIssue {
+  row: number;
+  severity: 'error' | 'warning';
+  field: string;
+  message: string;
+}
+
+export interface ImportValidationResult {
+  sheetType: 'word_entries' | 'mcqs' | 'unknown';
+  totalRows: number;
+  validRows: number;
+  skippedRows: number;
+  issues: ValidationIssue[];
+  previewMeanings: MeaningRecord[];
+  previewMcqs: HydratedMcq[];
+}

@@ -1,0 +1,310 @@
+import { useState, type FormEvent } from 'react';
+import { ArrowRight, BookOpen, Compass, HelpCircle, LineChart, Search } from 'lucide-react';
+import type { HydratedMcq, LearnerAttempt, MeaningRecord, WordRecord } from '../../shared/types.js';
+import type { QuizSessionConfig, ScreenId } from '../types/app.js';
+
+interface HomeScreenProps {
+  words: WordRecord[];
+  meanings: MeaningRecord[];
+  verifiedMcqs: HydratedMcq[];
+  attempts: LearnerAttempt[];
+  onNavigate: (screen: ScreenId) => void;
+  onSearchWord: (query: string) => void;
+  onSelectWordForExplorer: (wordId: string) => void;
+  onStartQuiz: (config?: QuizSessionConfig) => void;
+}
+
+export function HomeScreen({
+  words,
+  meanings,
+  verifiedMcqs,
+  attempts,
+  onNavigate,
+  onSearchWord,
+  onSelectWordForExplorer,
+  onStartQuiz,
+}: HomeScreenProps) {
+  const [searchInput, setSearchInput] = useState('');
+
+  const uniqueCompletedIds = new Set(attempts.map((a) => a.mcq_id));
+  const totalAttempts = attempts.length;
+  const correctAttempts = attempts.filter((a) => a.is_correct).length;
+  const accuracy = totalAttempts > 0 ? Math.round((correctAttempts / totalAttempts) * 100) : 0;
+
+  // Count difficult words (<70% accuracy across attempts)
+  const wordStats = new Map<string, { total: number; correct: number }>();
+  for (const a of attempts) {
+    const cur = wordStats.get(a.word_id) ?? { total: 0, correct: 0 };
+    cur.total += 1;
+    if (a.is_correct) cur.correct += 1;
+    wordStats.set(a.word_id, cur);
+  }
+  const difficultWordCount = Array.from(wordStats.values()).filter(
+    (s) => s.total > 0 && s.correct / s.total < 0.7
+  ).length;
+
+  const handleSearchSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    onSearchWord(searchInput.trim());
+  };
+
+  return (
+    <div className="space-y-12">
+      {/* Hero Section */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-10">
+        <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
+          <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
+            <div className="space-y-3">
+              <p className="text-xs font-medium tracking-wide text-slate-500">
+                Welcome to Sandarbha · Context-Aware Sanskrit Learning System
+              </p>
+              <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
+                <span className="font-sa block text-[#1E40AF] mb-2">अर्थः सन्दर्भे प्रकाशते।</span>
+                Discover meaning through context.
+              </h1>
+              <p className="max-w-xl text-base leading-relaxed text-slate-600">
+                Meaning becomes clear through context. Explore polysemous Sanskrit words across
+                Amarakosha and Sanskrit WordNet, study grammatical clues in real sentences, and
+                practice with {verifiedMcqs.length} verified contextual MCQs.
+              </p>
+            </div>
+
+            {/* Search + Action Bar */}
+            <div className="space-y-4">
+              <form onSubmit={handleSearchSubmit} className="flex flex-col gap-2 sm:flex-row">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder="Search Sanskrit word, transliteration, or meaning (e.g., बल, guru, रस)..."
+                    aria-label="Search Sanskrit words"
+                    className="w-full rounded-lg border border-slate-300 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:bg-white focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Search Lexicon
+                </button>
+              </form>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('learn')}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Start Learning
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onStartQuiz({ mode: 'demo10' })}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Context Detective Quiz
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Column: Interactive Preview Sample Card */}
+          <div className="lg:col-span-5 flex flex-col justify-between rounded-lg border border-slate-200 bg-[#F8FAFC] p-6">
+            <div className="space-y-4">
+              <div className="flex items-center justify-between text-xs text-slate-500">
+                <span>Featured Context Clue</span>
+                <span className="font-mono-tabular">Amarakosha 2.8.17</span>
+              </div>
+              <div className="space-y-2 border-y border-slate-200 py-4">
+                <p className="font-sa text-xl font-medium text-slate-900">
+                  सैनिकानां{' '}
+                  <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
+                    बलं
+                  </span>{' '}
+                  विशालम् अस्ति।
+                </p>
+                <p className="text-sm text-slate-600">The soldiers&apos; army is large.</p>
+              </div>
+              <div className="space-y-1.5 text-sm text-slate-700">
+                <p className="font-medium text-slate-900">Why &ldquo;Army / military force&rdquo;?</p>
+                <p className="text-slate-600 leading-relaxed">
+                  The genitive plural <span className="font-sa font-medium">सैनिकानां</span> (of the
+                  soldiers) and scale adjective <span className="font-sa font-medium">विशालम्</span>{' '}
+                  (vast) narrow <span className="font-sa font-medium">बलम्</span> from physical
+                  strength or crow to a military force.
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between pt-3 border-t border-slate-200">
+              <button
+                type="button"
+                onClick={() => onStartQuiz({ mode: 'demo10', startMcqId: 'Q001' })}
+                className="text-sm font-medium text-[#1E40AF] hover:underline cursor-pointer"
+              >
+                Try Demo Question →
+              </button>
+              <span className="text-xs text-slate-500 font-mono-tabular">Q001 / {verifiedMcqs.length}</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Progress Summary Strip */}
+      <section aria-label="Learning summary" className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-5">
+          <p className="text-xs font-medium text-slate-500">Verified MCQs</p>
+          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+            {verifiedMcqs.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{words.length} polysemous words</p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-5">
+          <p className="text-xs font-medium text-slate-500">Completed Questions</p>
+          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+            {uniqueCompletedIds.size} / {verifiedMcqs.length}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{totalAttempts} total attempts</p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-5">
+          <p className="text-xs font-medium text-slate-500">Current Accuracy</p>
+          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+            {totalAttempts > 0 ? `${accuracy}%` : '—'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {totalAttempts > 0 ? `${correctAttempts} correct answers` : 'Start a quiz to track'}
+          </p>
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white p-5">
+          <p className="text-xs font-medium text-slate-500">Difficult Words</p>
+          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+            {difficultWordCount}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">{meanings.length} lexicon senses</p>
+        </div>
+      </section>
+
+      {/* 4 Core Learning Pillars (from proposed app design) */}
+      <section className="space-y-4">
+        <div className="flex items-baseline justify-between">
+          <h2 className="font-display text-xl font-semibold text-slate-900">
+            Structured Context-First Workflow
+          </h2>
+          <span className="text-xs text-slate-500">Sentence → Context → Meaning → Reason → Practice</span>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('explorer')}
+            className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-5 text-left hover:border-[#1E40AF]/50 transition-colors cursor-pointer"
+          >
+            <div className="space-y-2.5">
+              <Compass className="h-5 w-5 text-[#1E40AF]" />
+              <h3 className="text-base font-semibold text-slate-900 group-hover:text-[#1E40AF]">
+                Explore Words
+              </h3>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Discover multiple meanings and verified citations from Amarakosha and Sanskrit WordNet.
+              </p>
+            </div>
+            <span className="mt-4 text-xs font-medium text-[#1E40AF]">Open Word Explorer →</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('learn')}
+            className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-5 text-left hover:border-[#1E40AF]/50 transition-colors cursor-pointer"
+          >
+            <div className="space-y-2.5">
+              <BookOpen className="h-5 w-5 text-[#1E40AF]" />
+              <h3 className="text-base font-semibold text-slate-900 group-hover:text-[#1E40AF]">
+                Learn by Context
+              </h3>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Examine highlighted target words, translations, and grammatical clues before testing.
+              </p>
+            </div>
+            <span className="mt-4 text-xs font-medium text-[#1E40AF]">Study Context Clues →</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onStartQuiz({ mode: 'demo10' })}
+            className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-5 text-left hover:border-[#1E40AF]/50 transition-colors cursor-pointer"
+          >
+            <div className="space-y-2.5">
+              <HelpCircle className="h-5 w-5 text-[#1E40AF]" />
+              <h3 className="text-base font-semibold text-slate-900 group-hover:text-[#1E40AF]">
+                Context Detective
+              </h3>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Choose the right meaning using contextual clues, then inspect why each option fits or fails.
+              </p>
+            </div>
+            <span className="mt-4 text-xs font-medium text-[#1E40AF]">Launch 10-Item Quiz →</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('progress')}
+            className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-5 text-left hover:border-[#1E40AF]/50 transition-colors cursor-pointer"
+          >
+            <div className="space-y-2.5">
+              <LineChart className="h-5 w-5 text-[#1E40AF]" />
+              <h3 className="text-base font-semibold text-slate-900 group-hover:text-[#1E40AF]">
+                My Progress
+              </h3>
+              <p className="text-sm leading-relaxed text-slate-600">
+                Track accuracy per word, review difficult headwords, and revisit past explanations.
+              </p>
+            </div>
+            <span className="mt-4 text-xs font-medium text-[#1E40AF]">View Progress →</span>
+          </button>
+        </div>
+      </section>
+
+      {/* Polysemous Words Quick Directory */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="font-display text-xl font-semibold text-slate-900">
+            Polysemous Lexicon Index
+          </h2>
+          <button
+            type="button"
+            onClick={() => onNavigate('explorer')}
+            className="text-sm font-medium text-[#1E40AF] hover:underline cursor-pointer"
+          >
+            View all {words.length} headwords →
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
+          {words.map((w) => {
+            const qCount = verifiedMcqs.filter((q) => q.word_id === w.word_id).length;
+            const mCount = meanings.filter((m) => m.word_id === w.word_id).length;
+            return (
+              <button
+                key={w.word_id}
+                type="button"
+                onClick={() => onSelectWordForExplorer(w.word_id)}
+                className="rounded-lg border border-slate-200 bg-white p-3.5 text-left hover:border-[#1E40AF] transition-colors cursor-pointer"
+              >
+                <div className="flex items-baseline justify-between">
+                  <span className="font-sa text-lg font-semibold text-slate-900">{w.word}</span>
+                  <span className="font-mono-tabular text-[11px] text-slate-400">{w.word_id}</span>
+                </div>
+                <p className="text-xs text-slate-500">{w.transliteration}</p>
+                <p className="mt-2 font-mono-tabular text-[11px] text-slate-600">
+                  {mCount} senses · {qCount} MCQs
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    </div>
+  );
+}

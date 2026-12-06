@@ -1,0 +1,238 @@
+import { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle, Compass } from 'lucide-react';
+import type { HydratedMcq, WordRecord } from '../../shared/types.js';
+import { SentenceHighlight } from '../components/SentenceHighlight.js';
+
+interface LearnByContextScreenProps {
+  words: WordRecord[];
+  verifiedMcqs: HydratedMcq[];
+  selectedWordId: string;
+  onSelectWord: (wordId: string) => void;
+  onPracticeWordQuiz: (wordId: string, startMcqId?: string) => void;
+  onExploreWord: (wordId: string) => void;
+}
+
+export function LearnByContextScreen({
+  words,
+  verifiedMcqs,
+  selectedWordId,
+  onSelectWord,
+  onPracticeWordQuiz,
+  onExploreWord,
+}: LearnByContextScreenProps) {
+  const [clueVisible, setClueVisible] = useState(true);
+  const [indexByWord, setIndexByWord] = useState<Record<string, number>>({});
+
+  const wordExamples = useMemo(() => {
+    const filtered = verifiedMcqs.filter((q) => q.word_id === selectedWordId);
+    return filtered.length > 0 ? filtered : verifiedMcqs.slice(0, 10);
+  }, [verifiedMcqs, selectedWordId]);
+
+  const currentIndex = Math.min(
+    indexByWord[selectedWordId] ?? 0,
+    Math.max(0, wordExamples.length - 1)
+  );
+  const activeItem = wordExamples[currentIndex];
+  const activeWord = words.find((w) => w.word_id === (activeItem?.word_id ?? selectedWordId));
+
+  const setCurrentIndex = (next: number) => {
+    setIndexByWord((prev) => ({ ...prev, [selectedWordId]: next }));
+  };
+
+  if (!activeItem) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-600">
+        No verified contextual examples available yet.
+      </div>
+    );
+  }
+
+  const correctMeaning = activeItem.options[activeItem.correct_index];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="text-xs font-medium text-slate-500">Contextual Disambiguation</p>
+          <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
+            Learn by Context
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Examine how surrounding words, case endings, and domain cues resolve polysemy in Sanskrit.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onExploreWord(activeItem.word_id)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Compass className="h-3.5 w-3.5" />
+            All Senses of {activeWord?.word}
+          </button>
+          <button
+            type="button"
+            onClick={() => onPracticeWordQuiz(activeItem.word_id, activeItem.mcq_id)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            Test in Context Detective
+          </button>
+        </div>
+      </div>
+
+      {/* Word Selector Strip */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        {words.map((w) => {
+          const isSelected = w.word_id === selectedWordId;
+          return (
+            <button
+              key={w.word_id}
+              type="button"
+              onClick={() => onSelectWord(w.word_id)}
+              className={`rounded-lg border px-3.5 py-2 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isSelected
+                  ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-semibold'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <span className="font-sa">{w.word}</span>{' '}
+              <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Two-Zone Educational Layout */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Left/Main Sentence Stage (7 cols) */}
+        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-6 sm:p-8 flex flex-col justify-between space-y-6">
+          <div className="space-y-5">
+            <div className="flex items-center justify-between text-xs text-slate-500">
+              <span>
+                Context {currentIndex + 1} of {wordExamples.length} ·{' '}
+                <span className="font-medium text-slate-700">{activeItem.difficulty}</span>
+              </span>
+              <span className="font-mono-tabular">
+                {activeItem.source_name} {activeItem.source_ref}
+              </span>
+            </div>
+
+            <div className="space-y-3 border-y border-slate-200 py-6">
+              <p className="text-xs font-medium text-slate-500">
+                Highlighted Target Word:{' '}
+                <span className="font-sa font-semibold text-[#1E40AF]">
+                  {activeItem.target_word}
+                </span>{' '}
+                (from <span className="font-sa">{activeItem.word}</span>)
+              </p>
+              <p className="text-2xl leading-relaxed text-slate-900 sm:text-[26px]">
+                <SentenceHighlight
+                  sentence={activeItem.sentence_sa}
+                  target={activeItem.target_word}
+                />
+              </p>
+              <p className="text-base text-slate-600">{activeItem.translation_en}</p>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4">
+              <p className="text-xs font-medium text-slate-500">Contextual Meaning in This Sentence</p>
+              <p className="mt-1 text-lg font-semibold text-slate-900">{correctMeaning}</p>
+            </div>
+          </div>
+
+          {/* Step Controls */}
+          <div className="flex items-center justify-between pt-2">
+            <button
+              type="button"
+              disabled={currentIndex === 0}
+              onClick={() => setCurrentIndex(Math.max(0, currentIndex - 1))}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Previous Sense
+            </button>
+            <span className="font-mono-tabular text-xs text-slate-500">
+              {activeItem.sentence_id} · {activeItem.mcq_id}
+            </span>
+            <button
+              type="button"
+              disabled={currentIndex >= wordExamples.length - 1}
+              onClick={() => setCurrentIndex(Math.min(wordExamples.length - 1, currentIndex + 1))}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Next Sense
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Right Clue & Reasoning Deck (5 cols) */}
+        <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white p-6 space-y-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-semibold text-slate-900">
+              Contextual Clue Analysis
+            </h2>
+            <button
+              type="button"
+              onClick={() => setClueVisible((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+            >
+              {clueVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {clueVisible ? 'Hide Clues' : 'Reveal Clues'}
+            </button>
+          </div>
+
+          {!clueVisible ? (
+            <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
+              Clues are hidden so you can deduce the meaning from the Sanskrit sentence first. Click
+              &ldquo;Reveal Clues&rdquo; to inspect the linguistic reasoning.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-slate-500">Key Collocation Clues</p>
+                <p className="font-sa text-base font-medium text-slate-900">
+                  {activeItem.explanation.context_clue_sa}
+                </p>
+                <p className="text-sm text-slate-600">{activeItem.explanation.context_clue_en}</p>
+              </div>
+
+              <div className="border-t border-slate-200 pt-3 space-y-1">
+                <p className="text-xs font-medium text-slate-500">Grammatical & Morphological Clue</p>
+                <p className="text-sm leading-relaxed text-slate-700">
+                  {activeItem.explanation.grammatical_clue}
+                </p>
+              </div>
+
+              <div className="border-t border-slate-200 pt-3 space-y-1">
+                <p className="text-xs font-medium text-slate-500">Why This Meaning Fits</p>
+                <p className="text-sm leading-relaxed text-slate-700">
+                  {activeItem.explanation.why_correct}
+                </p>
+              </div>
+
+              <div className="border-t border-slate-200 pt-3 space-y-2">
+                <p className="text-xs font-medium text-slate-500">
+                  Why Competing Senses Are Ruled Out
+                </p>
+                <ul className="space-y-2 text-xs leading-relaxed text-slate-600">
+                  {activeItem.options.map((opt, idx) => {
+                    if (idx === activeItem.correct_index) return null;
+                    return (
+                      <li key={opt} className="rounded bg-slate-50 px-3 py-2">
+                        <span className="font-medium text-slate-800">{opt}:</span>{' '}
+                        {activeItem.explanation.why_wrong[idx]}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
