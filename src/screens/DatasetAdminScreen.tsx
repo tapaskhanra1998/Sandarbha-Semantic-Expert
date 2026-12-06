@@ -13,6 +13,7 @@ import type {
   ImportValidationResult,
   VerificationStatus,
 } from '../../shared/types.js';
+import { useAuth } from '../contexts/AuthContext.js';
 
 interface DatasetAdminScreenProps {
   dataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
@@ -25,6 +26,7 @@ const SAMPLE_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence
 Q103,W007,शास्त्र,śāstra,शास्त्रम्,सङ्गीतशास्त्रं सप्तस्वराणां नियमं वर्णयति।,Musicology describes the rules of the seven musical notes.,Branch of systematic science/art,Iron sword,Tax,Gambling die,0,Foundational,Sanskrit WordNet,6421,सङ्गीत- … सप्तस्वराणां नियमम्,music + rules of seven notes,Compound सङ्गीतशास्त्रम् denoting a systematic discipline.,Combined with सङ्गीत (music) and rules of the seven notes it denotes the discipline of musicology.,pending`;
 
 export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminScreenProps) {
+  const { user } = useAuth();
   const [activeSheet, setActiveSheet] = useState<SheetTab>('Review');
   const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('all');
   const [sheetUrl, setSheetUrl] = useState('');
@@ -33,6 +35,14 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const getAuthHeaders = async (): Promise<Record<string, string>> => {
+    const token = user ? await user.getIdToken() : '';
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
 
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
   const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'pending').length;
@@ -56,9 +66,10 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     setErrorMessage(null);
     setStatusMessage(null);
     try {
+      const headers = await getAuthHeaders();
       const resp = await fetch('/api/dataset/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ csvText, sheetUrl }),
       });
       const data = await resp.json();
@@ -83,9 +94,10 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     setBusy(true);
     setErrorMessage(null);
     try {
+      const headers = await getAuthHeaders();
       const resp = await fetch('/api/dataset/publish', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           meanings: validation.previewMeanings,
           mcqs: validation.previewMcqs,
@@ -115,9 +127,10 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     status: VerificationStatus
   ) => {
     try {
+      const headers = await getAuthHeaders();
       const resp = await fetch('/api/dataset/review', {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ targetType, targetId, status }),
       });
       const data = await resp.json();

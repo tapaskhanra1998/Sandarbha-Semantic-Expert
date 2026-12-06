@@ -1,0 +1,21 @@
+# Sandarbha Firestore Security Specification (Phase 0)
+
+## Data Invariants
+1. User profiles (`/users/{userId}`) contain PII (`email`, `displayName`) and are readable/writable strictly by the verified owner (`request.auth.uid == userId` and `email_verified == true`) or a verified admin.
+2. Learner quiz attempts (`/users/{userId}/attempts/{attemptId}`) cannot exist without an existing parent `/users/{userId}` document (`exists(...)` Master Gate) and must bind `userId == request.auth.uid`.
+3. Attempts are immutable once created (`allow update: if false`), and only the owner can create, list, or delete their own attempts.
+4. Admin role (`isAdmin()`) requires `email_verified == true` and either `request.auth.token.email == 'tapas.vyoma@gmail.com'` or an entry in `/admins/{uid}`. Clients cannot self-assign admin status in `/users/{userId}` or `/admins/{adminId}`.
+
+## Adversarial Test Cases ("Dirty Dozen" Rejections)
+1. Unauthenticated read/write to `/users/u1` -> `PERMISSION_DENIED`
+2. Unverified email (`email_verified: false`) pretending to be `tapas.vyoma@gmail.com` -> `PERMISSION_DENIED`
+3. User `u1` reading `/users/u2` (PII cross-read) -> `PERMISSION_DENIED`
+4. User `u1` creating `/users/u1` with shadow key `isAdmin: true` -> `PERMISSION_DENIED`
+5. User `u1` updating `createdAt` or `uid` on `/users/u1` -> `PERMISSION_DENIED`
+6. User `u1` creating `/users/u1` with client-forged `createdAt` != `request.time` -> `PERMISSION_DENIED`
+7. User `u1` creating an attempt with `userId: "u2"` -> `PERMISSION_DENIED`
+8. User `u1` creating an attempt without parent `/users/u1` document -> `PERMISSION_DENIED`
+9. User `u1` creating an attempt with `selected_index: 9` (out of 0..3 range) -> `PERMISSION_DENIED`
+10. User `u1` injecting an oversized 500-char `mcq_id` or invalid regex ID -> `PERMISSION_DENIED`
+11. User `u1` updating an existing attempt -> `PERMISSION_DENIED`
+12. Non-admin `u1` writing to `/admins/u1` -> `PERMISSION_DENIED`

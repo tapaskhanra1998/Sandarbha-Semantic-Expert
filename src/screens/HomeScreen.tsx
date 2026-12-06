@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, BookOpen, Compass, HelpCircle, LineChart, Search } from 'lucide-react';
+import { ArrowRight, BookOpen, Compass, HelpCircle, LineChart, LogIn, Search } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, MeaningRecord, WordRecord } from '../../shared/types.js';
 import type { QuizSessionConfig, ScreenId } from '../types/app.js';
+import { useAuth } from '../contexts/AuthContext.js';
 
 interface HomeScreenProps {
   words: WordRecord[];
@@ -25,6 +26,7 @@ export function HomeScreen({
   onStartQuiz,
 }: HomeScreenProps) {
   const [searchInput, setSearchInput] = useState('');
+  const { user, isAdmin, signingIn, signInWithGoogle } = useAuth();
 
   const uniqueCompletedIds = new Set(attempts.map((a) => a.mcq_id));
   const totalAttempts = attempts.length;
@@ -50,6 +52,41 @@ export function HomeScreen({
 
   return (
     <div className="space-y-12">
+      {/* Account Sync Strip */}
+      {!user ? (
+        <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-slate-600">
+            Sign in with your Google account to save your Context Detective accuracy and progress
+            across sessions.
+          </p>
+          <button
+            type="button"
+            disabled={signingIn}
+            onClick={() => void signInWithGoogle()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <LogIn className="h-3.5 w-3.5 text-[#1E40AF]" />
+            {signingIn ? 'Signing in…' : 'Sign in with Google'}
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-xs text-slate-600">
+          <span>
+            Signed in as <strong className="text-slate-900">{user.displayName || user.email}</strong>{' '}
+            ({user.email}) · Progress synced to your account
+          </span>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => onNavigate('admin')}
+              className="font-medium text-[#1E40AF] hover:underline cursor-pointer"
+            >
+              Open Dataset Admin →
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Hero Section */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-10">
         <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">

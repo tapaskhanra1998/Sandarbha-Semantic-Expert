@@ -1,10 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { Lock, LogIn } from 'lucide-react';
 import type {
   EditorialDataset,
   HydratedMcq,
   LearnerAttempt,
 } from '../shared/types.js';
 import type { QuizSessionConfig, ScreenId } from './types/app.js';
+import { db, handleFirestoreError, OperationType } from './firebase.js';
+import { useAuth } from './contexts/AuthContext.js';
 import { Navbar } from './components/Navbar.js';
 import { HomeScreen } from './screens/HomeScreen.js';
 import { WordExplorerScreen } from './screens/WordExplorerScreen.js';
@@ -15,13 +29,29 @@ import { LearningProgressScreen } from './screens/LearningProgressScreen.js';
 import { DatasetAdminScreen } from './screens/DatasetAdminScreen.js';
 import { buildQuizDeck } from './utils/quizDeck.js';
 
-const PROGRESS_STORAGE_KEY = 'sandarbha_learner_progress_v1';
+const GUEST_PROGRESS_KEY = 'sandarbha_guest_progress_v1';
 
 interface FullDatasetResponse extends EditorialDataset {
   hydratedMcqs: HydratedMcq[];
 }
 
+function readGuestAttempts(): LearnerAttempt[] {
+  try {
+    const saved = localStorage.getItem(GUEST_PROGRESS_KEY);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
 export function App() {
+  const { user, authReady, isAdmin, authError, clearAuthError, signInWithGoogle, signingIn } =
+    useAuth();
+
   const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
   const [dataset, setDataset] = useState<FullDatasetResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,51 +68,83 @@ export function App() {
     selectedIndex: number;
   } | null>(null);
 
-  const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => {
-    try {
-      const saved = localStorage.getItem(PROGRESS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // ignore
-    }
-    return [];
-  });
+  const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => readGuestAttempts());
 
+  // Load shared editorial dataset
   useEffect(() => {
     let active = true;
-    async function load() {
+    async function loadDataset() {
       try {
-        const [dsResp, progResp] = await Promise.all([
-          fetch('/api/dataset'),
-          fetch('/api/progress'),
-        ]);
+        const dsResp = await fetch('/api/dataset');
         if (!dsResp.ok) throw new Error('Failed to load Sanskrit editorial dataset.');
         const dsData = (await dsResp.json()) as FullDatasetResponse;
-        if (!active) return;
-        setDataset(dsData);
-
-        if (progResp.ok) {
-          const progData = await progResp.json();
-          if (Array.isArray(progData.attempts) && progData.attempts.length > 0 && attempts.length === 0) {
-            setAttempts(progData.attempts);
-            localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(progData.attempts));
-          }
-        }
+        if (active) setDataset(dsData);
       } catch (err) {
-        if (!active) return;
-        setLoadError(err instanceof Error ? err.message : 'Unable to initialize application.');
+        if (active) {
+          setLoadError(err instanceof Error ? err.message : 'Unable to initialize application.');
+        }
       } finally {
         if (active) setLoading(false);
       }
     }
-    load();
+    void loadDataset();
     return () => {
       active = false;
     };
   }, []);
+
+  // Load authenticated user's progress from Firestore (/users/{uid}/attempts)
+  useEffect(() => {
+    if (!authReady) return;
+
+    if (!user || !user.emailVerified) {
+      setAttempts(readGuestAttempts());
+      return;
+    }
+
+    const uid = user.uid;
+    let active = true;
+
+    async function loadUserAttempts() {
+      const path = `users/${uid}/attempts`;
+      try {
+        const q = query(collection(db, path), where('userId', '==', uid), limit(200));
+        const snap = await getDocs(q);
+        if (!active) return;
+
+        const loaded: LearnerAttempt[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          loaded.push({
+            attempt_id: String(data.attempt_id ?? docSnap.id),
+            mcq_id: String(data.mcq_id ?? ''),
+            word_id: String(data.word_id ?? ''),
+            selected_index: Number(data.selected_index ?? 0),
+            correct_index: Number(data.correct_index ?? 0),
+            is_correct: Boolean(data.is_correct),
+            timestamp: String(data.timestamp ?? ''),
+          });
+        });
+
+        loaded.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+        setAttempts(loaded);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.LIST, path);
+      }
+    }
+
+    void loadUserAttempts();
+    return () => {
+      active = false;
+    };
+  }, [authReady, user]);
+
+  // Redirect away from admin screen if user signs out or is not admin
+  useEffect(() => {
+    if (authReady && activeScreen === 'admin' && !isAdmin) {
+      // Keep on admin view showing restricted message if navigated explicitly, or redirect if signed out
+    }
+  }, [authReady, activeScreen, isAdmin]);
 
   const verifiedMcqs = useMemo(() => {
     if (!dataset) return [];
@@ -95,8 +157,9 @@ export function App() {
   );
 
   const handleRecordAttempt = async (mcq: HydratedMcq, selectedIndex: number) => {
+    const attemptId = `ATT-${Date.now()}`;
     const newAttempt: LearnerAttempt = {
-      attempt_id: `ATT-${Date.now()}`,
+      attempt_id: attemptId,
       mcq_id: mcq.mcq_id,
       word_id: mcq.word_id,
       selected_index: selectedIndex,
@@ -107,23 +170,50 @@ export function App() {
 
     const nextAttempts = [newAttempt, ...attempts];
     setAttempts(nextAttempts);
-    localStorage.setItem(PROGRESS_STORAGE_KEY, JSON.stringify(nextAttempts));
-
     setActiveExplanation({ mcq, selectedIndex });
     setActiveScreen('explanation');
 
-    // Sync to separate server-side learner store (non-blocking)
-    fetch('/api/progress/attempt', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(newAttempt),
-    }).catch(() => {});
+    if (user && user.emailVerified) {
+      const attemptPath = `users/${user.uid}/attempts/${attemptId}`;
+      try {
+        await setDoc(doc(db, 'users', user.uid, 'attempts', attemptId), {
+          attempt_id: attemptId,
+          userId: user.uid,
+          mcq_id: mcq.mcq_id,
+          word_id: mcq.word_id,
+          selected_index: selectedIndex,
+          correct_index: mcq.correct_index,
+          is_correct: newAttempt.is_correct,
+          timestamp: newAttempt.timestamp,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, attemptPath);
+      }
+    } else {
+      localStorage.setItem(GUEST_PROGRESS_KEY, JSON.stringify(nextAttempts));
+    }
   };
 
-  const handleResetProgress = () => {
-    setAttempts([]);
-    localStorage.removeItem(PROGRESS_STORAGE_KEY);
-    fetch('/api/progress', { method: 'DELETE' }).catch(() => {});
+  const handleResetProgress = async () => {
+    if (user && user.emailVerified) {
+      const path = `users/${user.uid}/attempts`;
+      try {
+        const q = query(collection(db, path), where('userId', '==', user.uid), limit(200));
+        const snap = await getDocs(q);
+        const batch = writeBatch(db);
+        snap.forEach((docSnap) => {
+          batch.delete(docSnap.ref);
+        });
+        await batch.commit();
+        setAttempts([]);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, path);
+      }
+    } else {
+      setAttempts([]);
+      localStorage.removeItem(GUEST_PROGRESS_KEY);
+    }
   };
 
   const handleStartQuiz = (config: QuizSessionConfig = { mode: 'demo10' }) => {
@@ -156,11 +246,22 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
-      <Navbar
-        activeScreen={activeScreen}
-        onNavigate={(screen) => setActiveScreen(screen)}
-        onStartQuiz={() => handleStartQuiz({ mode: 'demo10' })}
-      />
+      <Navbar activeScreen={activeScreen} onNavigate={(screen) => setActiveScreen(screen)} />
+
+      {authError && (
+        <div className="mx-auto mt-4 w-full max-w-[1200px] px-4 sm:px-6">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-900">
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={clearAuthError}
+              className="font-medium underline cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8 sm:px-6">
         {activeScreen === 'home' && (
@@ -170,8 +271,8 @@ export function App() {
             verifiedMcqs={verifiedMcqs}
             attempts={attempts}
             onNavigate={(screen) => setActiveScreen(screen)}
-            onSearchWord={(query) => {
-              setExplorerSearch(query);
+            onSearchWord={(queryStr) => {
+              setExplorerSearch(queryStr);
               setActiveScreen('explorer');
             }}
             onSelectWordForExplorer={(wordId) => {
@@ -257,16 +358,41 @@ export function App() {
               setActiveExplanation({ mcq, selectedIndex: selectedIdx });
               setActiveScreen('explanation');
             }}
-            onResetProgress={handleResetProgress}
+            onResetProgress={() => void handleResetProgress()}
           />
         )}
 
-        {activeScreen === 'admin' && (
-          <DatasetAdminScreen
-            dataset={dataset}
-            onRefreshDataset={(next) => setDataset(next)}
-          />
-        )}
+        {activeScreen === 'admin' &&
+          (isAdmin ? (
+            <DatasetAdminScreen
+              dataset={dataset}
+              onRefreshDataset={(next) => setDataset(next)}
+            />
+          ) : (
+            <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center space-y-4">
+              <Lock className="mx-auto h-7 w-7 text-slate-400" />
+              <div className="space-y-1">
+                <h1 className="font-display text-xl font-semibold text-slate-900">
+                  Admin Access Restricted
+                </h1>
+                <p className="text-sm text-slate-600">
+                  Dataset Management is visible and accessible only to authorized administrator
+                  accounts.
+                </p>
+              </div>
+              {!user && (
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => void signInWithGoogle()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  {signingIn ? 'Signing in…' : 'Sign in with Google'}
+                </button>
+              )}
+            </div>
+          ))}
       </main>
 
       <footer className="border-t border-slate-200 bg-white py-5 text-xs text-slate-500">

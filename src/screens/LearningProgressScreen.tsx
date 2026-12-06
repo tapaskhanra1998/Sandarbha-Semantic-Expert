@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, HelpCircle, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, HelpCircle, LogIn, Trash2, XCircle } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
+import { useAuth } from '../contexts/AuthContext.js';
 
 interface LearningProgressScreenProps {
   words: WordRecord[];
@@ -22,6 +23,7 @@ export function LearningProgressScreen({
   onResetProgress,
 }: LearningProgressScreenProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const { user, signingIn, signInWithGoogle } = useAuth();
 
   const mcqMap = useMemo(
     () => new Map(verifiedMcqs.map((q) => [q.mcq_id, q])),
@@ -56,7 +58,11 @@ export function LearningProgressScreen({
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">Learner Analytics (Stored Separately)</p>
+          <p className="text-xs font-medium text-slate-500">
+            {user
+              ? `Synced to Google Account (${user.email})`
+              : 'Guest Session — Sign in with Google to persist progress'}
+          </p>
           <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
             My Learning Progress
           </h1>
@@ -65,7 +71,18 @@ export function LearningProgressScreen({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {!user && (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => void signInWithGoogle()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              {signingIn ? 'Signing in…' : 'Sign in with Google'}
+            </button>
+          )}
           {!confirmReset ? (
             <button
               type="button"

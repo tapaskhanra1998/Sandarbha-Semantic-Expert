@@ -1,0 +1,190 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'tapas.vyoma@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLearnerAttempt(data, userId, attemptId) {
+      return data.keys().hasAll([
+          'attempt_id',
+          'userId',
+          'mcq_id',
+          'word_id',
+          'selected_index',
+          'correct_index',
+          'is_correct',
+          'timestamp',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'attempt_id',
+          'userId',
+          'mcq_id',
+          'word_id',
+          'selected_index',
+          'correct_index',
+          'is_correct',
+          'timestamp',
+          'createdAt'
+        ])
+        && data.attempt_id is string
+        && data.attempt_id == attemptId
+        && data.attempt_id.size() >= 1
+        && data.attempt_id.size() <= 64
+        && data.attempt_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.userId is string
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.userId.size() >= 1
+        && data.userId.size() <= 128
+        && data.userId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.mcq_id is string
+        && data.mcq_id.size() >= 1
+        && data.mcq_id.size() <= 32
+        && data.mcq_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.word_id is string
+        && data.word_id.size() >= 1
+        && data.word_id.size() <= 32
+        && data.word_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.selected_index is int
+        && data.selected_index >= 0
+        && data.selected_index <= 3
+        && data.correct_index is int
+        && data.correct_index >= 0
+        && data.correct_index <= 3
+        && data.is_correct is bool
+        && data.is_correct == (data.selected_index == data.correct_index)
+        && data.timestamp is string
+        && data.timestamp.size() >= 10
+        && data.timestamp.size() <= 40
+        && data.createdAt == request.time;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string
+        && data.uid == adminId
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt == request.time;
+    }
+
+    // 4. Collection Rules
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updatedAt'])
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /attempts/{attemptId} {
+        allow get: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(attemptId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isVerifiedUser()
+          && (
+            (isOwner(userId) && existing().userId == request.auth.uid) ||
+            isAdmin()
+          );
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(attemptId)
+          && isOwner(userId)
+          && isValidLearnerAttempt(incoming(), userId, attemptId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(attemptId)
+          && isOwner(userId);
+      }
+    }
+
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isBootstrappedAdmin()
+        && isValidId(adminId)
+        && isValidAdminRecord(incoming(), adminId);
+      allow update, delete: if false;
+    }
+  }
+}

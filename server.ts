@@ -1,30 +1,70 @@
+import fs from 'node:fs';
 import path from 'node:path';
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { validateAndParseCsvImport } from './shared/csvParser.js';
-import type { LearnerAttempt, VerificationStatus } from './shared/types.js';
+import type { VerificationStatus } from './shared/types.js';
 import {
-  clearLearnerAttempts,
   getEditorialDataset,
   getHydratedMcqs,
-  getLearnerAttempts,
   publishImportedEntries,
-  recordLearnerAttempt,
   updateVerificationStatus,
 } from './server/data/datasetStore.js';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
+const ADMIN_EMAIL = 'tapas.vyoma@gmail.com';
+
+function initFirebaseAdmin() {
+  try {
+    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return null;
+    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { projectId?: string };
+    if (!raw.projectId || raw.projectId === 'remixed-project-id') return null;
+    const app = getApps().length ? getApp() : initializeApp({ projectId: raw.projectId });
+    return getAuth(app);
+  } catch (err) {
+    console.warn('Firebase Admin Auth initialization skipped:', err);
+    return null;
+  }
+}
+
+const adminAuth = initFirebaseAdmin();
+
+async function requireAdmin(req: Request, res: Response, next: NextFunction) {
+  if (!adminAuth) {
+    return res.status(503).json({ error: 'Authentication service is not initialized.' });
+  }
+
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Sign in with an authorized admin Google account.' });
+  }
+
+  const token = header.slice('Bearer '.length).trim();
+  try {
+    const decoded = await adminAuth.verifyIdToken(token);
+    if (!decoded.email_verified || decoded.email?.toLowerCase() !== ADMIN_EMAIL) {
+      return res.status(403).json({ error: 'Dataset Admin access is restricted to authorized administrators.' });
+    }
+    return next();
+  } catch {
+    return res.status(401).json({ error: 'Invalid or expired authentication session.' });
+  }
+}
 
 function toGoogleSheetsCsvExportUrl(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl.trim());
     if (parsed.protocol !== 'https:') return null;
-    if (parsed.hostname !== 'docs.google.com') return parsed.toString();
-    // Convert /spreadsheets/d/<id>/edit... into /export?format=csv
-    const match = parsed.pathname.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+    // Strict allowlist to prevent SSRF against internal/private hosts
+    if (parsed.hostname !== 'docs.google.com') return null;
+    const match = parsed.pathname.match(/^\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
     if (!match) return null;
     const gid = parsed.searchParams.get('gid') || parsed.hash.replace('#gid=', '') || '0';
-    return `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv&gid=${encodeURIComponent(gid)}`;
+    if (!/^\d+$/.test(gid)) return null;
+    return `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv&gid=${gid}`;
   } catch {
     return null;
   }
@@ -38,7 +78,7 @@ async function startServer() {
     res.json({ status: 'ok' });
   });
 
-  // Full 6-sheet dataset for Word Explorer, Learn by Context, and Dataset Admin
+  // Public read-only endpoints for Words, Meanings, Sentences, and Verified MCQs
   app.get('/api/dataset', (_req: Request, res: Response) => {
     const dataset = getEditorialDataset();
     const allMcqs = getHydratedMcqs(false);
@@ -48,7 +88,6 @@ async function startServer() {
     });
   });
 
-  // Learner-facing endpoint: strictly returns verified, approved MCQs only
   app.get('/api/mcqs', (req: Request, res: Response) => {
     let mcqs = getHydratedMcqs(true);
     const wordId = typeof req.query.word_id === 'string' ? req.query.word_id.trim() : '';
@@ -74,8 +113,8 @@ async function startServer() {
     res.json({ mcqs, total: mcqs.length });
   });
 
-  // Validate CSV / TSV / Google Sheets URL before publishing
-  app.post('/api/dataset/import', async (req: Request, res: Response) => {
+  // Admin-only routes protected by verified Firebase ID token check
+  app.post('/api/dataset/import', requireAdmin, async (req: Request, res: Response) => {
     try {
       let csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
       const sheetUrl = typeof req.body?.sheetUrl === 'string' ? req.body.sheetUrl : '';
@@ -84,13 +123,13 @@ async function startServer() {
         const exportUrl = toGoogleSheetsCsvExportUrl(sheetUrl);
         if (!exportUrl) {
           return res.status(400).json({
-            error: 'Invalid Google Sheets or HTTPS CSV URL.',
+            error: 'Please enter a valid https://docs.google.com/spreadsheets/d/... URL.',
           });
         }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 8000);
         try {
-          const resp = await fetch(exportUrl, { signal: controller.signal });
+          const resp = await fetch(exportUrl, { signal: controller.signal, redirect: 'error' });
           clearTimeout(timer);
           if (!resp.ok) {
             return res.status(400).json({
@@ -119,8 +158,7 @@ async function startServer() {
     }
   });
 
-  // Publish validated & approved entries into the editorial dataset
-  app.post('/api/dataset/publish', (req: Request, res: Response) => {
+  app.post('/api/dataset/publish', requireAdmin, (req: Request, res: Response) => {
     const meanings = Array.isArray(req.body?.meanings) ? req.body.meanings : [];
     const mcqs = Array.isArray(req.body?.mcqs) ? req.body.mcqs : [];
 
@@ -135,8 +173,7 @@ async function startServer() {
     });
   });
 
-  // Admin review status update (approve / mark pending / flag needs_revision)
-  app.patch('/api/dataset/review', (req: Request, res: Response) => {
+  app.patch('/api/dataset/review', requireAdmin, (req: Request, res: Response) => {
     const targetType = req.body?.targetType === 'meaning' ? 'meaning' : 'mcq';
     const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
     const status = req.body?.status as VerificationStatus;
@@ -153,42 +190,6 @@ async function startServer() {
     });
   });
 
-  // Separate Learner Progress endpoints (never mixed with editorial data)
-  app.get('/api/progress', (_req: Request, res: Response) => {
-    res.json({ attempts: getLearnerAttempts() });
-  });
-
-  app.post('/api/progress/attempt', (req: Request, res: Response) => {
-    const body = req.body as Partial<LearnerAttempt>;
-    if (
-      !body.mcq_id ||
-      !body.word_id ||
-      typeof body.selected_index !== 'number' ||
-      typeof body.correct_index !== 'number'
-    ) {
-      return res.status(400).json({ error: 'Invalid attempt payload.' });
-    }
-
-    const attempt: LearnerAttempt = {
-      attempt_id: body.attempt_id || `ATT-${Date.now()}`,
-      mcq_id: body.mcq_id,
-      word_id: body.word_id,
-      selected_index: body.selected_index,
-      correct_index: body.correct_index,
-      is_correct: body.selected_index === body.correct_index,
-      timestamp: body.timestamp || new Date().toISOString(),
-    };
-
-    const attempts = recordLearnerAttempt(attempt);
-    res.json({ attempt, attempts });
-  });
-
-  app.delete('/api/progress', (_req: Request, res: Response) => {
-    const attempts = clearLearnerAttempts();
-    res.json({ attempts });
-  });
-
-  // Vite dev middleware or static production serving
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

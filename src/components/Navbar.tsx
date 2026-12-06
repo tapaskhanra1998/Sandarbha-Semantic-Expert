@@ -1,23 +1,24 @@
 import { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { LogIn, LogOut, Menu, X } from 'lucide-react';
 import type { ScreenId } from '../types/app.js';
+import { useAuth } from '../contexts/AuthContext.js';
 
 interface NavbarProps {
   activeScreen: ScreenId;
   onNavigate: (screen: ScreenId) => void;
-  onStartQuiz: () => void;
 }
 
-const NAV_ITEMS: { id: ScreenId; label: string }[] = [
-  { id: 'explorer', label: 'Explore Words' },
-  { id: 'learn', label: 'Learn by Context' },
-  { id: 'quiz', label: 'Context Detective' },
-  { id: 'progress', label: 'My Progress' },
-  { id: 'admin', label: 'Dataset Admin' },
-];
-
-export function Navbar({ activeScreen, onNavigate, onStartQuiz }: NavbarProps) {
+export function Navbar({ activeScreen, onNavigate }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, isAdmin, signingIn, signInWithGoogle, signOutUser } = useAuth();
+
+  const navItems: { id: ScreenId; label: string }[] = [
+    { id: 'explorer', label: 'Explore Words' },
+    { id: 'learn', label: 'Learn by Context' },
+    { id: 'quiz', label: 'Context Detective' },
+    { id: 'progress', label: 'My Progress' },
+    ...(isAdmin ? [{ id: 'admin' as ScreenId, label: 'Dataset Admin' }] : []),
+  ];
 
   const handleNav = (id: ScreenId) => {
     setMobileOpen(false);
@@ -36,12 +37,12 @@ export function Navbar({ activeScreen, onNavigate, onStartQuiz }: NavbarProps) {
           Sandarbha <span className="font-sa font-normal text-slate-500">· सन्दर्भः</span>
         </button>
 
-        {/* Zone 2: 5 concise single-line navigation links */}
+        {/* Zone 2: 4-5 concise single-line navigation links (Dataset Admin visible ONLY to admin) */}
         <nav
           aria-label="Primary navigation"
           className="hidden lg:flex items-center gap-6 text-sm font-medium"
         >
-          {NAV_ITEMS.map((item) => {
+          {navItems.map((item) => {
             const isActive =
               activeScreen === item.id ||
               (activeScreen === 'explanation' && item.id === 'quiz');
@@ -62,18 +63,32 @@ export function Navbar({ activeScreen, onNavigate, onStartQuiz }: NavbarProps) {
           })}
         </nav>
 
-        {/* Zone 3: Single Primary Action */}
+        {/* Zone 3: Single Primary Account Action */}
         <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setMobileOpen(false);
-              onStartQuiz();
-            }}
-            className="hidden sm:inline-flex items-center justify-center rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#1D4ED8] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] cursor-pointer"
-          >
-            Start Quiz
-          </button>
+          {!user ? (
+            <button
+              type="button"
+              disabled={signingIn}
+              onClick={() => void signInWithGoogle()}
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 hover:bg-[#1D4ED8] disabled:opacity-50 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] cursor-pointer"
+            >
+              <LogIn className="h-3.5 w-3.5" />
+              {signingIn ? 'Signing in…' : 'Sign in with Google'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              title={user.email ?? 'Signed in'}
+              className="hidden sm:inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 whitespace-nowrap shrink-0 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <span className="max-w-[140px] truncate">
+                {user.displayName || user.email}
+              </span>
+              <LogOut className="h-3.5 w-3.5 text-slate-500" />
+            </button>
+          )}
+
           <button
             type="button"
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
@@ -100,7 +115,7 @@ export function Navbar({ activeScreen, onNavigate, onStartQuiz }: NavbarProps) {
             >
               Home
             </button>
-            {NAV_ITEMS.map((item) => (
+            {navItems.map((item) => (
               <button
                 key={item.id}
                 type="button"
@@ -114,16 +129,35 @@ export function Navbar({ activeScreen, onNavigate, onStartQuiz }: NavbarProps) {
                 {item.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                onStartQuiz();
-              }}
-              className="mt-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-center text-sm font-medium text-white sm:hidden"
-            >
-              Start Quiz
-            </button>
+
+            <div className="mt-2 border-t border-slate-200 pt-2 sm:hidden">
+              {!user ? (
+                <button
+                  type="button"
+                  disabled={signingIn}
+                  onClick={() => {
+                    setMobileOpen(false);
+                    void signInWithGoogle();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2.5 text-sm font-medium text-white"
+                >
+                  <LogIn className="h-4 w-4" />
+                  {signingIn ? 'Signing in…' : 'Sign in with Google'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    void signOutUser();
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-800"
+                >
+                  <span className="truncate">{user.email}</span>
+                  <span className="text-xs text-slate-500">Sign out</span>
+                </button>
+              )}
+            </div>
           </nav>
         </div>
       )}
