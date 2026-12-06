@@ -1,5 +1,8 @@
 {
   "name": "Sandarbha — Context-Aware Sanskrit Learning System",
   "description": "Discover Sanskrit word meanings through context, Amarakosha and Sanskrit WordNet references, grammatical clues, and 100 interactive sentence-based MCQs.",
-  "requestFramePermissions": []
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

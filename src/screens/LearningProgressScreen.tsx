@@ -162,7 +162,7 @@ export function LearningProgressScreen({
           <button
             type="button"
             onClick={onPracticeDifficult}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg bg-[#B45309] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#92400E] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <HelpCircle className="h-3.5 w-3.5" />
             Practice Difficult Words
@@ -175,7 +175,39 @@ export function LearningProgressScreen({
         <h2 className="font-display text-lg font-semibold text-slate-900">
           Accuracy by Sanskrit Word
         </h2>
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+
+        {/* Mobile Stacked Word Cards */}
+        <div className="sm:hidden divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+          {perWordStats.map((row) => (
+            <div
+              key={`mob-stat-${row.word.word_id}`}
+              className="flex items-center justify-between gap-3 p-4"
+            >
+              <div className="space-y-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="font-sa text-base font-semibold text-slate-900">
+                    {row.word.word}
+                  </span>
+                  <span className="text-xs text-slate-500">{row.word.transliteration}</span>
+                </div>
+                <p className="font-mono-tabular text-xs text-slate-600">
+                  {row.correct}/{row.total} attempts ·{' '}
+                  {row.pct !== null ? `${row.pct}% accuracy` : `${row.availableMcqs} MCQs`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onPracticeWord(row.word.word_id)}
+                className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Practice →
+              </button>
+            </div>
+          ))}
+        </div>
+
+        {/* Desktop Table */}
+        <div className="hidden sm:block overflow-x-auto rounded-lg border border-slate-200 bg-white">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-medium text-slate-600">
               <tr>

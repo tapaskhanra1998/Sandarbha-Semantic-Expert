@@ -273,10 +273,17 @@ export function App() {
     }
   };
 
+  const navigateTo = (screen: ScreenId) => {
+    setActiveScreen(screen);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
   const handleStartQuiz = (config: QuizSessionConfig = { mode: 'demo10' }) => {
     setQuizSession(config);
     setQuizIndex(0);
-    setActiveScreen('quiz');
+    navigateTo('quiz');
   };
 
   if (loading || !dataset) {
@@ -292,7 +299,7 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
-      <Navbar activeScreen={activeScreen} onNavigate={(screen) => setActiveScreen(screen)} />
+      <Navbar activeScreen={activeScreen} onNavigate={navigateTo} />
 
       {authError && (
         <div className="mx-auto mt-4 w-full max-w-[1200px] px-4 sm:px-6">
@@ -309,22 +316,22 @@ export function App() {
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-8 sm:px-6">
+      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-5 sm:px-6 sm:py-8">
         {activeScreen === 'home' && (
           <HomeScreen
             words={dataset.words}
             meanings={dataset.meanings}
             verifiedMcqs={verifiedMcqs}
             attempts={attempts}
-            onNavigate={(screen) => setActiveScreen(screen)}
+            onNavigate={(screen) => navigateTo(screen)}
             onSearchWord={(queryStr) => {
               setExplorerSearch(queryStr);
-              setActiveScreen('explorer');
+              navigateTo('explorer');
             }}
             onSelectWordForExplorer={(wordId) => {
               setSelectedWordId(wordId);
               setExplorerSearch('');
-              setActiveScreen('explorer');
+              navigateTo('explorer');
             }}
             onStartQuiz={(cfg) => handleStartQuiz(cfg)}
           />
@@ -340,7 +347,7 @@ export function App() {
             onSelectWord={(wordId) => setSelectedWordId(wordId)}
             onLearnWord={(wordId) => {
               setSelectedWordId(wordId);
-              setActiveScreen('learn');
+              navigateTo('learn');
             }}
             onQuizWord={(wordId) => handleStartQuiz({ mode: 'word', wordId })}
           />
@@ -354,7 +361,7 @@ export function App() {
             onSelectWord={(wordId) => setSelectedWordId(wordId)}
             onExploreWord={(wordId) => {
               setSelectedWordId(wordId);
-              setActiveScreen('explorer');
+              navigateTo('explorer');
             }}
             onPracticeWordQuiz={(wordId, startMcqId) =>
               handleStartQuiz({ mode: 'word', wordId, startMcqId })
@@ -382,14 +389,14 @@ export function App() {
             hasNextQuestion={quizIndex < activeDeck.length - 1}
             onNextQuestion={() => {
               setQuizIndex((prev) => Math.min(activeDeck.length - 1, prev + 1));
-              setActiveScreen('quiz');
+              navigateTo('quiz');
             }}
-            onBackToQuiz={() => setActiveScreen('quiz')}
+            onBackToQuiz={() => navigateTo('quiz')}
             onExploreWord={(wordId) => {
               setSelectedWordId(wordId);
-              setActiveScreen('explorer');
+              navigateTo('explorer');
             }}
-            onViewProgress={() => setActiveScreen('progress')}
+            onViewProgress={() => navigateTo('progress')}
           />
         )}
 
@@ -402,7 +409,7 @@ export function App() {
             onPracticeDifficult={() => handleStartQuiz({ mode: 'difficult' })}
             onInspectExplanation={(mcq, selectedIdx) => {
               setActiveExplanation({ mcq, selectedIndex: selectedIdx });
-              setActiveScreen('explanation');
+              navigateTo('explanation');
             }}
             onResetProgress={() => void handleResetProgress()}
           />
@@ -441,10 +448,13 @@ export function App() {
           ))}
       </main>
 
-      <footer className="border-t border-slate-200 bg-white py-5 text-xs text-slate-500">
+      <footer className="border-t border-slate-200 bg-white pt-5 pb-20 lg:py-5 text-xs text-slate-500">
         <div className="mx-auto flex max-w-[1200px] flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span>
             Sandarbha (<span className="font-sa">सन्दर्भः</span>) — Context-Aware Sanskrit Learning System
+          </span>
+          <span className="font-medium text-slate-700">
+            Developed by Yaska Team
           </span>
           <span>
             Lexical references: Amarakosha &amp; Sanskrit WordNet (CFILT, IIT Bombay)

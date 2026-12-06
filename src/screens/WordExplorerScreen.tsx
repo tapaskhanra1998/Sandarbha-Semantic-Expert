@@ -108,9 +108,35 @@ export function WordExplorerScreen({
         </div>
       </div>
 
+      {/* Mobile Horizontal Word Strip */}
+      <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-1">
+        {filteredWords.length === 0 ? (
+          <p className="text-xs text-slate-500">No matching Sanskrit words found.</p>
+        ) : (
+          filteredWords.map((w) => {
+            const isSelected = activeWord?.word_id === w.word_id;
+            return (
+              <button
+                key={`mob-${w.word_id}`}
+                type="button"
+                onClick={() => onSelectWord(w.word_id)}
+                className={`min-h-[44px] rounded-lg border px-3.5 py-2 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isSelected
+                    ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-semibold'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="font-sa">{w.word}</span>{' '}
+                <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
+              </button>
+            );
+          })
+        )}
+      </div>
+
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Word Directory */}
-        <aside className="lg:col-span-4 space-y-2">
+        {/* Left Word Directory (Desktop) */}
+        <aside className="hidden lg:block lg:col-span-4 space-y-2">
           <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600 flex items-center justify-between">
               <span>Headwords ({filteredWords.length})</span>
@@ -163,7 +189,7 @@ export function WordExplorerScreen({
         <section className="lg:col-span-8 space-y-5">
           {activeWord && (
             <>
-              <div className="rounded-lg border border-slate-200 bg-white p-6">
+              <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1.5">
                     <div className="flex items-baseline gap-3">
@@ -183,37 +209,37 @@ export function WordExplorerScreen({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onLearnWord(activeWord.word_id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      Learn in Context
-                    </button>
+                  <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 shrink-0">
                     {activeMcqCount > 0 && (
                       <button
                         type="button"
                         onClick={() => onQuizWord(activeWord.word_id)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#1E40AF] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg bg-[#B45309] px-4 py-2 text-xs font-semibold text-white shadow-sm ring-2 ring-[#FDE68A] hover:bg-[#92400E] whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <HelpCircle className="h-3.5 w-3.5" />
                         Quiz ({activeMcqCount})
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => onLearnWord(activeWord.word_id)}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Learn in Context
+                    </button>
                   </div>
                 </div>
 
                 {/* Source Filter Bar */}
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-                  <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                  <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
                     {(['All', 'Amarakosha', 'Sanskrit WordNet'] as const).map((src) => (
                       <button
                         key={src}
                         type="button"
                         onClick={() => setSourceFilter(src)}
-                        className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                           sourceFilter === src
                             ? 'bg-white text-slate-900 shadow-sm'
                             : 'text-slate-600 hover:text-slate-900'

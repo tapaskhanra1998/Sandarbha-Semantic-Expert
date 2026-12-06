@@ -83,12 +83,12 @@ export function ContextDetectiveScreen({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="flex items-center gap-1 overflow-x-auto rounded-lg bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => handleSwitchMode({ mode: 'demo10' })}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 sessionConfig.mode === 'demo10'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -99,7 +99,7 @@ export function ContextDetectiveScreen({
             <button
               type="button"
               onClick={() => handleSwitchMode({ mode: 'all100' })}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 sessionConfig.mode === 'all100'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -110,7 +110,7 @@ export function ContextDetectiveScreen({
             <button
               type="button"
               onClick={() => handleSwitchMode({ mode: 'difficult' })}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[38px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 sessionConfig.mode === 'difficult'
                   ? 'bg-white text-slate-900 shadow-sm'
                   : 'text-slate-600 hover:text-slate-900'
@@ -131,7 +131,7 @@ export function ContextDetectiveScreen({
                 handleSwitchMode({ mode: 'word', wordId: val });
               }
             }}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+            className="min-h-[42px] w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#1E40AF] focus:outline-none"
           >
             <option value="">Filter by Word…</option>
             {words.map((w) => (
@@ -144,10 +144,10 @@ export function ContextDetectiveScreen({
       </div>
 
       {/* Main Quiz Workspace */}
-      <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6">
+      <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white p-4 sm:p-8 space-y-5 sm:space-y-6">
         {/* Progress Header */}
         <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-medium text-slate-700">
               {activeMcq.mcq_id === 'Q001' ? 'Demo Question · ' : ''}
               Question <span className="font-mono-tabular">{safeIndex + 1}</span> of{' '}
@@ -159,20 +159,20 @@ export function ContextDetectiveScreen({
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
             <div
-              className="h-full rounded-full bg-[#1E40AF] transition-all duration-200"
+              className="h-full rounded-full bg-[#B45309] transition-all duration-200"
               style={{ width: `${progressPct}%` }}
             />
           </div>
         </div>
 
         {/* Sanskrit Sentence Stage */}
-        <div className="space-y-3 border-y border-slate-200 py-6">
-          <p className="text-2xl leading-relaxed text-slate-900 sm:text-[26px]">
+        <div className="space-y-3 border-y border-slate-200 py-5 sm:py-6">
+          <p className="text-xl leading-relaxed text-slate-900 sm:text-[26px]">
             <SentenceHighlight sentence={activeMcq.sentence_sa} target={activeMcq.target_word} />
           </p>
 
           {showTranslation ? (
-            <p className="text-base text-slate-600">{activeMcq.translation_en}</p>
+            <p className="text-sm sm:text-base text-slate-600">{activeMcq.translation_en}</p>
           ) : (
             <p className="text-sm italic text-slate-400">Translation hidden for self-challenge.</p>
           )}
@@ -181,15 +181,15 @@ export function ContextDetectiveScreen({
             <button
               type="button"
               onClick={() => setShowTranslation((v) => !v)}
-              className="inline-flex items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+              className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
             >
               {showTranslation ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              {showTranslation ? 'Hide English Translation' : 'Show English Translation'}
+              {showTranslation ? 'Hide Translation' : 'Show Translation'}
             </button>
             <button
               type="button"
               onClick={() => setShowClueHint((v) => !v)}
-              className="inline-flex items-center gap-1.5 font-medium text-[#1E40AF] hover:underline cursor-pointer"
+              className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-[#1E40AF] hover:underline cursor-pointer"
             >
               {showClueHint ? 'Hide Context Hint' : 'Show Context Clue Hint'}
             </button>
@@ -206,7 +206,7 @@ export function ContextDetectiveScreen({
 
         {/* Question Prompt & Options */}
         <div className="space-y-4">
-          <h2 className="font-display text-lg font-semibold text-slate-900">
+          <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900">
             What does <span className="font-sa text-[#1E40AF]">{activeMcq.target_word}</span> mean
             in this sentence?
           </h2>
@@ -222,7 +222,7 @@ export function ContextDetectiveScreen({
                   role="radio"
                   aria-checked={isSelected}
                   onClick={() => setSelectedOption(idx)}
-                  className={`flex w-full items-center justify-between rounded-lg border px-4 py-3.5 text-left text-sm transition-colors cursor-pointer ${
+                  className={`flex min-h-[52px] w-full items-center justify-between rounded-lg border px-3.5 py-3.5 sm:px-4 text-left text-sm transition-colors active:scale-[0.99] cursor-pointer ${
                     isSelected
                       ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-medium'
                       : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
@@ -230,7 +230,7 @@ export function ContextDetectiveScreen({
                 >
                   <span className="flex items-center gap-3">
                     <span
-                      className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border font-mono-tabular text-xs ${
+                      className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border font-mono-tabular text-xs ${
                         isSelected
                           ? 'border-[#1E40AF] bg-[#1E40AF] text-white'
                           : 'border-slate-300 text-slate-500'
@@ -238,7 +238,7 @@ export function ContextDetectiveScreen({
                     >
                       {letter}
                     </span>
-                    <span>{opt}</span>
+                    <span className="leading-snug">{opt}</span>
                   </span>
                 </button>
               );
@@ -247,50 +247,50 @@ export function ContextDetectiveScreen({
         </div>
 
         {/* Action Footer */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={selectedOption === null}
-              onClick={handleCheckAnswer}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Check Answer
-            </button>
+        <div className="flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <button
+            type="button"
+            disabled={selectedOption === null}
+            onClick={handleCheckAnswer}
+            className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#B45309] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#92400E] disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            Check Answer
+          </button>
+
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
             <button
               type="button"
               onClick={handleResetSelection}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-3.5 w-3.5" />
               Reset
             </button>
-          </div>
-
-          <div className="flex items-center gap-2 text-xs">
-            <button
-              type="button"
-              disabled={safeIndex === 0}
-              onClick={() => {
-                setSelectedOption(null);
-                onChangeIndex(Math.max(0, safeIndex - 1));
-              }}
-              className="rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-            >
-              Prev
-            </button>
-            <button
-              type="button"
-              disabled={safeIndex >= deck.length - 1}
-              onClick={() => {
-                setSelectedOption(null);
-                onChangeIndex(Math.min(deck.length - 1, safeIndex + 1));
-              }}
-              className="rounded border border-slate-200 px-3 py-1.5 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-            >
-              Skip
-            </button>
+            <div className="flex items-center gap-2 text-xs">
+              <button
+                type="button"
+                disabled={safeIndex === 0}
+                onClick={() => {
+                  setSelectedOption(null);
+                  onChangeIndex(Math.max(0, safeIndex - 1));
+                }}
+                className="min-h-[44px] rounded-lg border border-slate-200 px-3.5 py-2 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={safeIndex >= deck.length - 1}
+                onClick={() => {
+                  setSelectedOption(null);
+                  onChangeIndex(Math.min(deck.length - 1, safeIndex + 1));
+                }}
+                className="min-h-[44px] rounded-lg border border-slate-200 px-3.5 py-2 font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+              >
+                Skip
+              </button>
+            </div>
           </div>
         </div>
       </div>

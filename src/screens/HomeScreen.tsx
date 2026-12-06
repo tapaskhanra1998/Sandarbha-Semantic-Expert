@@ -51,11 +51,11 @@ export function HomeScreen({
   };
 
   return (
-    <div className="space-y-12">
+    <div className="space-y-8 sm:space-y-12">
       {/* Account Sync Strip */}
       {!user ? (
-        <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-xs text-slate-600">
+        <div className="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+          <p className="text-xs leading-relaxed text-slate-600">
             Sign in with your Google account to save your Context Detective accuracy and progress
             across sessions.
           </p>
@@ -63,14 +63,14 @@ export function HomeScreen({
             type="button"
             disabled={signingIn}
             onClick={() => void signInWithGoogle()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <LogIn className="h-3.5 w-3.5 text-[#1E40AF]" />
             {signingIn ? 'Signing in…' : 'Sign in with Google'}
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-5 py-3 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 sm:px-5">
           <span>
             Signed in as <strong className="text-slate-900">{user.displayName || user.email}</strong>{' '}
             ({user.email}) · Progress synced to your account
@@ -79,7 +79,7 @@ export function HomeScreen({
             <button
               type="button"
               onClick={() => onNavigate('admin')}
-              className="font-medium text-[#1E40AF] hover:underline cursor-pointer"
+              className="min-h-[36px] font-medium text-[#1E40AF] hover:underline cursor-pointer"
             >
               Open Dataset Admin →
             </button>
@@ -88,18 +88,18 @@ export function HomeScreen({
       )}
 
       {/* Hero Section */}
-      <section className="rounded-xl border border-slate-200 bg-white p-6 sm:p-10">
-        <div className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-10">
+        <div className="grid grid-cols-1 items-stretch gap-6 sm:gap-8 lg:grid-cols-12">
           <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
             <div className="space-y-3">
               <p className="text-xs font-medium tracking-wide text-slate-500">
                 Welcome to Sandarbha · Context-Aware Sanskrit Learning System
               </p>
-              <h1 className="font-display text-3xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
+              <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
                 <span className="font-sa block text-[#1E40AF] mb-2">अर्थः सन्दर्भे प्रकाशते।</span>
                 Discover meaning through context.
               </h1>
-              <p className="max-w-xl text-base leading-relaxed text-slate-600">
+              <p className="max-w-xl text-sm sm:text-base leading-relaxed text-slate-600">
                 Meaning becomes clear through context. Explore polysemous Sanskrit words across
                 Amarakosha and Sanskrit WordNet, study grammatical clues in real sentences, and
                 practice with {verifiedMcqs.length} verified contextual MCQs.
@@ -117,46 +117,48 @@ export function HomeScreen({
                     onChange={(e) => setSearchInput(e.target.value)}
                     placeholder="Search Sanskrit word, transliteration, or meaning (e.g., बल, guru, रस)..."
                     aria-label="Search Sanskrit words"
-                    className="w-full rounded-lg border border-slate-300 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:bg-white focus:outline-none"
+                    className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:bg-white focus:outline-none"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   Search Lexicon
                 </button>
               </form>
 
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                 <button
                   type="button"
-                  onClick={() => onNavigate('learn')}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => onStartQuiz({ mode: 'demo10' })}
+                  className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#B45309] px-5 py-3 text-sm font-semibold text-white shadow-sm ring-2 ring-[#FDE68A] hover:bg-[#92400E] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Start Learning
+                  <HelpCircle className="h-4 w-4" />
+                  Context Detective Quiz
                   <ArrowRight className="h-4 w-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => onStartQuiz({ mode: 'demo10' })}
-                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => onNavigate('learn')}
+                  className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#1E40AF] px-5 py-3 text-sm font-medium text-white hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Context Detective Quiz
+                  Start Learning
+                  <ArrowRight className="h-4 w-4" />
                 </button>
               </div>
             </div>
           </div>
 
           {/* Right Column: Interactive Preview Sample Card */}
-          <div className="lg:col-span-5 flex flex-col justify-between rounded-lg border border-slate-200 bg-[#F8FAFC] p-6">
+          <div className="lg:col-span-5 flex flex-col justify-between rounded-lg border border-slate-200 bg-[#F8FAFC] p-4 sm:p-6">
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Featured Context Clue</span>
                 <span className="font-mono-tabular">Amarakosha 2.8.17</span>
               </div>
               <div className="space-y-2 border-y border-slate-200 py-4">
-                <p className="font-sa text-xl font-medium text-slate-900">
+                <p className="font-sa text-lg sm:text-xl font-medium text-slate-900">
                   सैनिकानां{' '}
                   <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
                     बलं
@@ -179,7 +181,7 @@ export function HomeScreen({
               <button
                 type="button"
                 onClick={() => onStartQuiz({ mode: 'demo10', startMcqId: 'Q001' })}
-                className="text-sm font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                className="inline-flex min-h-[40px] items-center text-sm font-semibold text-[#B45309] hover:underline cursor-pointer"
               >
                 Try Demo Question →
               </button>
@@ -190,33 +192,33 @@ export function HomeScreen({
       </section>
 
       {/* Progress Summary Strip */}
-      <section aria-label="Learning summary" className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+      <section aria-label="Learning summary" className="grid grid-cols-2 gap-3 sm:gap-4 sm:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Verified MCQs</p>
-          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+          <p className="mt-1.5 font-mono-tabular text-xl sm:text-2xl font-semibold text-slate-900">
             {verifiedMcqs.length}
           </p>
           <p className="mt-1 text-xs text-slate-500">{words.length} polysemous words</p>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Completed Questions</p>
-          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+          <p className="mt-1.5 font-mono-tabular text-xl sm:text-2xl font-semibold text-slate-900">
             {uniqueCompletedIds.size} / {verifiedMcqs.length}
           </p>
           <p className="mt-1 text-xs text-slate-500">{totalAttempts} total attempts</p>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Current Accuracy</p>
-          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+          <p className="mt-1.5 font-mono-tabular text-xl sm:text-2xl font-semibold text-slate-900">
             {totalAttempts > 0 ? `${accuracy}%` : '—'}
           </p>
           <p className="mt-1 text-xs text-slate-500">
             {totalAttempts > 0 ? `${correctAttempts} correct answers` : 'Start a quiz to track'}
           </p>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <p className="text-xs font-medium text-slate-500">Difficult Words</p>
-          <p className="mt-1.5 font-mono-tabular text-2xl font-semibold text-slate-900">
+          <p className="mt-1.5 font-mono-tabular text-xl sm:text-2xl font-semibold text-slate-900">
             {difficultWordCount}
           </p>
           <p className="mt-1 text-xs text-slate-500">{meanings.length} lexicon senses</p>
@@ -225,7 +227,7 @@ export function HomeScreen({
 
       {/* 4 Core Learning Pillars (from proposed app design) */}
       <section className="space-y-4">
-        <div className="flex items-baseline justify-between">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
           <h2 className="font-display text-xl font-semibold text-slate-900">
             Structured Context-First Workflow
           </h2>
@@ -270,18 +272,20 @@ export function HomeScreen({
           <button
             type="button"
             onClick={() => onStartQuiz({ mode: 'demo10' })}
-            className="group flex flex-col justify-between rounded-lg border border-slate-200 bg-white p-5 text-left hover:border-[#1E40AF]/50 transition-colors cursor-pointer"
+            className="group flex flex-col justify-between rounded-lg border border-[#F59E0B] bg-[#FFFBEB]/60 p-5 text-left hover:bg-[#FEF3C7]/60 transition-colors cursor-pointer"
           >
             <div className="space-y-2.5">
-              <HelpCircle className="h-5 w-5 text-[#1E40AF]" />
-              <h3 className="text-base font-semibold text-slate-900 group-hover:text-[#1E40AF]">
+              <HelpCircle className="h-5 w-5 text-[#B45309]" />
+              <h3 className="text-base font-semibold text-slate-900 group-hover:text-[#92400E]">
                 Context Detective
               </h3>
               <p className="text-sm leading-relaxed text-slate-600">
                 Choose the right meaning using contextual clues, then inspect why each option fits or fails.
               </p>
             </div>
-            <span className="mt-4 text-xs font-medium text-[#1E40AF]">Launch 10-Item Quiz →</span>
+            <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#B45309]">
+              Launch 10-Item Quiz →
+            </span>
           </button>
 
           <button

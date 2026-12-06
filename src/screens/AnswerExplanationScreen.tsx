@@ -183,13 +183,13 @@ export function AnswerExplanationScreen({
         </div>
 
         {/* Navigation Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col gap-3 border-t border-slate-200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
             {hasNextQuestion && (
               <button
                 type="button"
                 onClick={onNextQuestion}
-                className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+                className="inline-flex min-h-[48px] w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-[#B45309] px-5 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#92400E] cursor-pointer"
               >
                 Next Question
                 <ArrowRight className="h-4 w-4" />
@@ -198,7 +198,7 @@ export function AnswerExplanationScreen({
             <button
               type="button"
               onClick={onBackToQuiz}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+              className="inline-flex min-h-[44px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               <RotateCcw className="h-4 w-4" />
               Back to Quiz
@@ -207,7 +207,7 @@ export function AnswerExplanationScreen({
           <button
             type="button"
             onClick={onViewProgress}
-            className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+            className="inline-flex min-h-[40px] items-center justify-center gap-1.5 text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
           >
             <LineChart className="h-3.5 w-3.5" />
             View Progress Dashboard
