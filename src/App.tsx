@@ -11,6 +11,12 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { Lock, LogIn } from 'lucide-react';
+import {
+  applyEditorialOverrides,
+  buildInitialEditorialDataset,
+  computeHydratedMcqs,
+  type EditorialOverrideRecord,
+} from '../shared/data/defaultDataset.js';
 import type {
   EditorialDataset,
   HydratedMcq,
@@ -53,9 +59,14 @@ export function App() {
     useAuth();
 
   const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
-  const [dataset, setDataset] = useState<FullDatasetResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [dataset, setDataset] = useState<FullDatasetResponse | null>(() => {
+    const initial = buildInitialEditorialDataset();
+    return {
+      ...initial,
+      hydratedMcqs: computeHydratedMcqs(initial, false),
+    };
+  });
+  const [loading, setLoading] = useState(false);
 
   const [selectedWordId, setSelectedWordId] = useState('W001');
   const [explorerSearch, setExplorerSearch] = useState('');
@@ -70,28 +81,74 @@ export function App() {
 
   const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => readGuestAttempts());
 
-  // Load shared editorial dataset
+  // Sync shared editorial dataset from /api/dataset (if available) + Firestore editorial_overrides
   useEffect(() => {
+    if (!authReady) return;
     let active = true;
-    async function loadDataset() {
+
+    async function syncDataset() {
+      let base: EditorialDataset = buildInitialEditorialDataset();
+
       try {
         const dsResp = await fetch('/api/dataset');
-        if (!dsResp.ok) throw new Error('Failed to load Sanskrit editorial dataset.');
-        const dsData = (await dsResp.json()) as FullDatasetResponse;
-        if (active) setDataset(dsData);
-      } catch (err) {
-        if (active) {
-          setLoadError(err instanceof Error ? err.message : 'Unable to initialize application.');
+        const contentType = dsResp.headers.get('content-type') || '';
+        if (dsResp.ok && contentType.includes('application/json')) {
+          const dsData = (await dsResp.json()) as Partial<FullDatasetResponse>;
+          if (dsData && Array.isArray(dsData.mcqs) && Array.isArray(dsData.meanings)) {
+            base = {
+              words: dsData.words ?? base.words,
+              meanings: dsData.meanings,
+              sentences: dsData.sentences ?? base.sentences,
+              mcqs: dsData.mcqs,
+              explanations: dsData.explanations ?? base.explanations,
+              reviews: dsData.reviews ?? base.reviews,
+            };
+          }
         }
-      } finally {
-        if (active) setLoading(false);
+      } catch {
+        // Bundled fallback already covers static / serverless deployments
+      }
+
+      try {
+        const overridesRef = collection(db, 'editorial_overrides');
+        const q = isAdmin
+          ? query(overridesRef, limit(500))
+          : query(overridesRef, where('status', '==', 'verified'), limit(500));
+        const snap = await getDocs(q);
+        const overrides: EditorialOverrideRecord[] = [];
+        snap.forEach((docSnap) => {
+          const data = docSnap.data();
+          if (data && data.targetId && data.status && data.kind) {
+            overrides.push({
+              override_id: String(data.override_id ?? docSnap.id),
+              kind: data.kind as EditorialOverrideRecord['kind'],
+              targetType: data.targetType === 'meaning' ? 'meaning' : 'mcq',
+              targetId: String(data.targetId),
+              status: data.status as EditorialOverrideRecord['status'],
+              comment: typeof data.comment === 'string' ? data.comment : undefined,
+              payloadJson: typeof data.payloadJson === 'string' ? data.payloadJson : undefined,
+            });
+          }
+        });
+        base = applyEditorialOverrides(base, overrides);
+      } catch {
+        // Keep base dataset if offline or overrides collection not yet populated
+      }
+
+      if (active) {
+        setDataset({
+          ...base,
+          hydratedMcqs: computeHydratedMcqs(base, false),
+        });
+        setLoading(false);
       }
     }
-    void loadDataset();
+
+    void syncDataset();
     return () => {
       active = false;
     };
-  }, []);
+  }, [authReady, isAdmin]);
 
   // Load authenticated user's progress from Firestore (/users/{uid}/attempts)
   useEffect(() => {
@@ -222,23 +279,12 @@ export function App() {
     setActiveScreen('quiz');
   };
 
-  if (loading) {
+  if (loading || !dataset) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="text-center space-y-2">
           <p className="font-sa text-xl text-[#1E40AF]">सन्दर्भः</p>
           <p className="text-sm text-slate-600">Loading Sandarbha lexicon and verified MCQs…</p>
-        </div>
-      </div>
-    );
-  }
-
-  if (loadError || !dataset) {
-    return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="max-w-md rounded-lg border border-red-200 bg-white p-6 text-center space-y-3">
-          <p className="text-sm font-semibold text-red-800">Could not load application data</p>
-          <p className="text-xs text-slate-600">{loadError}</p>
         </div>
       </div>
     );

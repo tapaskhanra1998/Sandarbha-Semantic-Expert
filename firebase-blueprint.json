@@ -120,6 +120,63 @@
         }
       },
       "required": ["uid", "email", "createdAt"]
+    },
+    "EditorialOverride": {
+      "title": "EditorialOverride",
+      "description": "Admin-published lexical entries, MCQs, and verification status overrides persisted across deployments.",
+      "type": "object",
+      "properties": {
+        "override_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["review_status", "mcq_entry", "meaning_entry"]
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["mcq", "meaning"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "status": {
+          "type": "string",
+          "enum": ["verified", "pending", "needs_revision"]
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "payloadJson": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "override_id",
+        "kind",
+        "targetType",
+        "targetId",
+        "status",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -134,6 +191,10 @@
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/AdminRecord" },
       "description": "Admin directory records controlled exclusively by verified admins."
+    },
+    "/editorial_overrides/{overrideId}": {
+      "schema": { "$ref": "#/entities/EditorialOverride" },
+      "description": "Shared editorial overrides and newly published entries. Public read allowed only for verified items; writes restricted strictly to verified admins."
     }
   }
 }

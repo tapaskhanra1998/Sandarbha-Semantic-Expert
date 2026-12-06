@@ -1,8 +1,5 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import express, { NextFunction, Request, Response } from 'express';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
 import { validateAndParseCsvImport } from './shared/csvParser.js';
 import type { VerificationStatus } from './shared/types.js';
 import {
@@ -11,63 +8,20 @@ import {
   publishImportedEntries,
   updateVerificationStatus,
 } from './server/data/datasetStore.js';
+import {
+  toGoogleSheetsCsvExportUrl,
+  verifyAdminAuthorizationHeader,
+} from './server/lib/adminAuth.js';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
-const ADMIN_EMAIL = 'tapas.vyoma@gmail.com';
-
-function initFirebaseAdmin() {
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) return null;
-    const raw = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as { projectId?: string };
-    if (!raw.projectId || raw.projectId === 'remixed-project-id') return null;
-    const app = getApps().length ? getApp() : initializeApp({ projectId: raw.projectId });
-    return getAuth(app);
-  } catch (err) {
-    console.warn('Firebase Admin Auth initialization skipped:', err);
-    return null;
-  }
-}
-
-const adminAuth = initFirebaseAdmin();
 
 async function requireAdmin(req: Request, res: Response, next: NextFunction) {
-  if (!adminAuth) {
-    return res.status(503).json({ error: 'Authentication service is not initialized.' });
+  const result = await verifyAdminAuthorizationHeader(req.headers.authorization);
+  if (!result.ok) {
+    return res.status(result.status).json({ error: result.error });
   }
-
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Sign in with an authorized admin Google account.' });
-  }
-
-  const token = header.slice('Bearer '.length).trim();
-  try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified || decoded.email?.toLowerCase() !== ADMIN_EMAIL) {
-      return res.status(403).json({ error: 'Dataset Admin access is restricted to authorized administrators.' });
-    }
-    return next();
-  } catch {
-    return res.status(401).json({ error: 'Invalid or expired authentication session.' });
-  }
-}
-
-function toGoogleSheetsCsvExportUrl(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== 'https:') return null;
-    // Strict allowlist to prevent SSRF against internal/private hosts
-    if (parsed.hostname !== 'docs.google.com') return null;
-    const match = parsed.pathname.match(/^\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
-    if (!match) return null;
-    const gid = parsed.searchParams.get('gid') || parsed.hash.replace('#gid=', '') || '0';
-    if (!/^\d+$/.test(gid)) return null;
-    return `https://docs.google.com/spreadsheets/d/${match[1]}/export?format=csv&gid=${gid}`;
-  } catch {
-    return null;
-  }
+  return next();
 }
 
 async function startServer() {

@@ -1,4 +1,5 @@
 import { useState, type ChangeEvent } from 'react';
+import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,12 +8,20 @@ import {
   FileSpreadsheet,
   Upload,
 } from 'lucide-react';
+import { validateAndParseCsvImport } from '../../shared/csvParser.js';
+import {
+  applyVerificationStatusUpdate,
+  computeHydratedMcqs,
+  mergeImportedEntries,
+  sanitizeOverrideDocId,
+} from '../../shared/data/defaultDataset.js';
 import type {
   EditorialDataset,
   HydratedMcq,
   ImportValidationResult,
   VerificationStatus,
 } from '../../shared/types.js';
+import { db, handleFirestoreError, OperationType } from '../firebase.js';
 import { useAuth } from '../contexts/AuthContext.js';
 
 interface DatasetAdminScreenProps {
@@ -66,54 +75,149 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     setErrorMessage(null);
     setStatusMessage(null);
     try {
+      if (csvText.trim() && !sheetUrl.trim()) {
+        const localValidation = validateAndParseCsvImport(csvText);
+        setValidation(localValidation);
+        setStatusMessage(
+          `Validated ${localValidation.validRows} valid rows (${localValidation.skippedRows} skipped, ${localValidation.issues.length} notices).`
+        );
+        return;
+      }
+
       const headers = await getAuthHeaders();
       const resp = await fetch('/api/dataset/import', {
         method: 'POST',
         headers,
         body: JSON.stringify({ csvText, sheetUrl }),
       });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setErrorMessage(data.error || 'Failed to validate CSV/Google Sheet.');
-        setValidation(null);
-      } else {
-        setValidation(data);
+      const contentType = resp.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = await resp.json();
+        if (!resp.ok) {
+          setErrorMessage(data.error || 'Failed to validate CSV/Google Sheet.');
+          setValidation(null);
+        } else {
+          setValidation(data);
+          setStatusMessage(
+            `Validated ${data.validRows} valid rows (${data.skippedRows} skipped, ${data.issues.length} notices).`
+          );
+        }
+      } else if (csvText.trim()) {
+        const localValidation = validateAndParseCsvImport(csvText);
+        setValidation(localValidation);
         setStatusMessage(
-          `Validated ${data.validRows} valid rows (${data.skippedRows} skipped, ${data.issues.length} notices).`
+          `Validated ${localValidation.validRows} valid rows (${localValidation.skippedRows} skipped, ${localValidation.issues.length} notices).`
+        );
+      } else {
+        setErrorMessage(
+          'Could not reach the Google Sheets import endpoint. Export the sheet as CSV and upload or paste it below.'
         );
       }
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Validation request failed.');
+      if (csvText.trim()) {
+        const localValidation = validateAndParseCsvImport(csvText);
+        setValidation(localValidation);
+        setStatusMessage(
+          `Validated ${localValidation.validRows} valid rows (${localValidation.skippedRows} skipped, ${localValidation.issues.length} notices).`
+        );
+      } else {
+        setErrorMessage(err instanceof Error ? err.message : 'Validation request failed.');
+      }
     } finally {
       setBusy(false);
     }
   };
 
   const handlePublishImport = async () => {
-    if (!validation) return;
+    if (!validation || !user) return;
     setBusy(true);
     setErrorMessage(null);
     try {
-      const headers = await getAuthHeaders();
-      const resp = await fetch('/api/dataset/publish', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          meanings: validation.previewMeanings,
-          mcqs: validation.previewMcqs,
-        }),
-      });
-      const data = await resp.json();
-      if (!resp.ok) {
-        setErrorMessage(data.error || 'Publish failed.');
-      } else {
-        onRefreshDataset(data);
-        setStatusMessage(
-          `Published ${validation.validRows} entries to the editorial dataset.`
-        );
-        setValidation(null);
-        setCsvText('');
+      const pendingWrites: Array<{
+        overrideId: string;
+        data: Record<string, unknown>;
+      }> = [];
+
+      for (const m of validation.previewMeanings) {
+        const payloadJson = JSON.stringify(m);
+        if (payloadJson.length > 8000) {
+          throw new Error(`Meaning entry "${m.id}" exceeds the 8,000-character limit.`);
+        }
+        const overrideId = sanitizeOverrideDocId(`meaning_entry__${m.id}`);
+        pendingWrites.push({
+          overrideId,
+          data: {
+            override_id: overrideId,
+            kind: 'meaning_entry',
+            targetType: 'meaning',
+            targetId: m.id.slice(0, 128),
+            status: m.verification_status,
+            payloadJson,
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          },
+        });
       }
+
+      for (const q of validation.previewMcqs) {
+        const payloadJson = JSON.stringify(q);
+        if (payloadJson.length > 8000) {
+          throw new Error(`MCQ entry "${q.mcq_id}" exceeds the 8,000-character limit.`);
+        }
+        const overrideId = sanitizeOverrideDocId(`mcq_entry__${q.mcq_id}`);
+        pendingWrites.push({
+          overrideId,
+          data: {
+            override_id: overrideId,
+            kind: 'mcq_entry',
+            targetType: 'mcq',
+            targetId: q.mcq_id.slice(0, 128),
+            status: q.verification_status,
+            payloadJson,
+            updatedBy: user.uid,
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+
+      try {
+        for (let i = 0; i < pendingWrites.length; i += 400) {
+          const chunk = pendingWrites.slice(i, i + 400);
+          const batch = writeBatch(db);
+          for (const item of chunk) {
+            batch.set(doc(db, 'editorial_overrides', item.overrideId), item.data);
+          }
+          await batch.commit();
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, 'editorial_overrides');
+      }
+
+      try {
+        const headers = await getAuthHeaders();
+        await fetch('/api/dataset/publish', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            meanings: validation.previewMeanings,
+            mcqs: validation.previewMcqs,
+          }),
+        });
+      } catch {
+        // Local/dev API mirror optional when Firestore override succeeds
+      }
+
+      const merged = mergeImportedEntries(dataset, {
+        meanings: validation.previewMeanings,
+        mcqs: validation.previewMcqs,
+      });
+      onRefreshDataset({
+        ...merged,
+        hydratedMcqs: computeHydratedMcqs(merged, false),
+      });
+      setStatusMessage(`Published ${validation.validRows} entries to the editorial dataset.`);
+      setValidation(null);
+      setCsvText('');
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Publish request failed.');
     } finally {
@@ -126,20 +230,45 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     targetId: string,
     status: VerificationStatus
   ) => {
+    if (!user) return;
+    setErrorMessage(null);
+    const overrideId = sanitizeOverrideDocId(`${targetType}__${targetId}`);
+    const path = `editorial_overrides/${overrideId}`;
     try {
-      const headers = await getAuthHeaders();
-      const resp = await fetch('/api/dataset/review', {
-        method: 'PATCH',
-        headers,
-        body: JSON.stringify({ targetType, targetId, status }),
-      });
-      const data = await resp.json();
-      if (resp.ok) {
-        onRefreshDataset(data);
-        setStatusMessage(`Updated ${targetId} status to "${status}".`);
+      try {
+        await setDoc(doc(db, 'editorial_overrides', overrideId), {
+          override_id: overrideId,
+          kind: 'review_status',
+          targetType,
+          targetId,
+          status,
+          comment: `Status updated to ${status}.`,
+          updatedBy: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, path);
       }
-    } catch {
-      setErrorMessage('Could not update verification status.');
+
+      try {
+        const headers = await getAuthHeaders();
+        await fetch('/api/dataset/review', {
+          method: 'PATCH',
+          headers,
+          body: JSON.stringify({ targetType, targetId, status }),
+        });
+      } catch {
+        // Optional server mirror
+      }
+
+      const updated = applyVerificationStatusUpdate(dataset, targetType, targetId, status);
+      onRefreshDataset({
+        ...updated,
+        hydratedMcqs: computeHydratedMcqs(updated, false),
+      });
+      setStatusMessage(`Updated ${targetId} status to "${status}".`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Could not update verification status.');
     }
   };
 

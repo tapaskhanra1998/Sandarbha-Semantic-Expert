@@ -1,4 +1,4 @@
-import type { HydratedMcq, VerificationStatus } from '../../shared/types.js';
+import type { HydratedMcq, VerificationStatus } from '../types.js';
 
 export interface RawMcqSpec {
   mcq_id: string;

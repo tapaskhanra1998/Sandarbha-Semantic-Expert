@@ -1,7 +1,5 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import { validateAndParseCsvImport } from '../../shared/csvParser.js';
-import type { MeaningRecord, WordRecord } from '../../shared/types.js';
+import csvWordEntries from './csvWordEntries.json' with { type: 'json' };
+import type { MeaningRecord, WordRecord } from '../types.js';
 
 export const CORE_WORDS: WordRecord[] = [
   {
@@ -339,18 +337,6 @@ export const SUPPLEMENTAL_MEANINGS: MeaningRecord[] = [
   },
 ];
 
-export function loadInitialMeaningsFromCsv(): MeaningRecord[] {
-  const csvPath = path.resolve(
-    process.cwd(),
-    'public/assets/aistudio/Sanskrit_Word_Dataset_Yask_Project.xlsx_-_Word_Entries_d85273c8.csv'
-  );
-
-  let csvMeanings: MeaningRecord[] = [];
-  if (fs.existsSync(csvPath)) {
-    const raw = fs.readFileSync(csvPath, 'utf-8');
-    const parsed = validateAndParseCsvImport(raw);
-    csvMeanings = parsed.previewMeanings;
-  }
-
-  return [...csvMeanings, ...SUPPLEMENTAL_MEANINGS];
+export function loadInitialMeaningsFromBundle(): MeaningRecord[] {
+  return [...(csvWordEntries as MeaningRecord[]), ...SUPPLEMENTAL_MEANINGS];
 }

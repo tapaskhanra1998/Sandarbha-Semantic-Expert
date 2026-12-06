@@ -134,6 +134,45 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidEditorialOverride(data, overrideId) {
+      return data.keys().hasAll([
+          'override_id',
+          'kind',
+          'targetType',
+          'targetId',
+          'status',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'override_id',
+          'kind',
+          'targetType',
+          'targetId',
+          'status',
+          'comment',
+          'payloadJson',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.override_id is string
+        && data.override_id == overrideId
+        && data.override_id.size() >= 1
+        && data.override_id.size() <= 128
+        && data.override_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.kind in ['review_status', 'mcq_entry', 'meaning_entry']
+        && data.targetType in ['mcq', 'meaning']
+        && data.targetId is string
+        && data.targetId.size() >= 1
+        && data.targetId.size() <= 128
+        && data.status in ['verified', 'pending', 'needs_revision']
+        && (!('comment' in data) || (data.comment is string && data.comment.size() <= 500))
+        && (!('payloadJson' in data) || (data.payloadJson is string && data.payloadJson.size() <= 8000))
+        && data.updatedBy is string
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -185,6 +224,15 @@ service cloud.firestore {
         && isValidId(adminId)
         && isValidAdminRecord(incoming(), adminId);
       allow update, delete: if false;
+    }
+
+    match /editorial_overrides/{overrideId} {
+      allow get: if isValidId(overrideId) && (existing().status == 'verified' || isAdmin());
+      allow list: if existing().status == 'verified' || isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(overrideId)
+        && isValidEditorialOverride(incoming(), overrideId);
+      allow delete: if isAdmin() && isValidId(overrideId);
     }
   }
 }
