@@ -10,12 +10,12 @@ Sandarbha is an interactive web application designed to teach learners how surro
 
 ## Key Features
 
-- **Sanskrit Word Explorer**: Search and browse 14 polysemous Sanskrit headwords (`बल`, `गुरु`, `गो`, `कर`, `अक्ष`, `रस`, `शास्त्र`, `हरि`, `अर्थ`, `धर्म`, `काल`, `गुण`, `फल`, `पद`) across 115+ lexical senses with Amarakosha verse citations and Sanskrit WordNet synset IDs.
-- **Learn by Context**: Inspect real Sanskrit sentences with highlighted target words, English translations, collocation clues, and morphological/grammatical explanations before taking quizzes.
-- **Context Detective Quiz**: Interactive sentence-based MCQs (`Demo 10`, `All Verified MCQs`, `Difficult Words`, or `Filter by Word`) with toggleable English translation and context clue hints.
+- **Sanskrit Word Explorer**: Search and browse 8,500+ polysemous Sanskrit headwords across 27,000+ lexical senses from **Amarakosha** (with Kāṇḍa.Varga.Verse citations & ślokas) and **Sanskrit WordNet** (with verified synset IDs).
+- **Learn by Context**: Inspect real Sanskrit sentences and verses with highlighted target words, translations, collocation clues, and morphological/grammatical explanations before taking quizzes.
+- **Context Detective Quiz**: Interactive sentence-based MCQs (`Demo 10`, `All Verified MCQs`, `Difficult Words`, or `Filter by Word`) with toggleable English translation/clues and strict cross-source deduplication so questions never repeat across dictionaries.
 - **Answer Explanation**: Detailed linguistic breakdown explaining why the correct sense fits the sentence and why each competing option is unsuitable.
 - **My Progress & Google Sign-In**: Track accuracy, completed questions, difficult words (`<70%`), and previous attempt explanations. Sign in with Google (Firebase Auth) to sync progress privately to Cloud Firestore.
-- **Dataset Management (Admin)**: Protected admin portal supporting CSV/TSV & Google Sheets validation, 6-sheet relational inspection (`Words`, `Meanings`, `Sentences`, `MCQs`, `Explanations`, `Review`), and live editorial publishing.
+- **Dataset Management (Admin)**: Protected admin portal supporting CSV/TSV, Google Sheets, WordNet TSV, and Sanskrit-Kosha `.txt` (SLP1) validation, 6-sheet relational inspection (`Words`, `Meanings`, `Sentences`, `MCQs`, `Explanations`, `Review`), and live editorial publishing.
 - **Mobile-First Experience**: Thumb-friendly bottom navigation bar, horizontal word selectors, responsive progress cards, and large touch targets.
 
 ---
@@ -32,7 +32,7 @@ Sandarbha is an interactive web application designed to teach learners how surro
 ## Tech Stack
 
 - **Frontend**: React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend & Serverless API**: Express (`server.ts` for local/Node runtime) + Vercel Serverless Functions (`/api/*`) + isomorphic bundled dataset (`shared/data/*`)
+- **Backend & Serverless API**: Express (`server.ts` for local/Node runtime) + Vercel Serverless Functions (`/api/*`) + isomorphic bundled dataset (`shared/data/*` + `public/data/*`)
 - **Authentication & Persistence**: Firebase Authentication (Google Sign-In) & Cloud Firestore (`users/{uid}/attempts`, `admins/{uid}`, `editorial_overrides/{overrideId}`)
 
 ---
@@ -41,9 +41,12 @@ Sandarbha is an interactive web application designed to teach learners how surro
 
 ```text
 ├── api/                     # Vercel serverless API endpoints (/api/dataset, /api/mcqs, etc.)
-├── public/assets/           # Seed CSV datasets and static assets
+├── public/
+│   ├── assets/              # Seed CSV, WordNet TSV, and Amarakosha SLP1 source files
+│   └── data/                # Compact WordNet & Amarakosha polysemous JSON bundles
+├── scripts/                 # Lexicon ingestion scripts (ingest-wordnet.ts, ingest-amarakosha.ts)
 ├── server/                  # Express data store and Firebase Admin token verification helpers
-├── shared/                  # Shared types, CSV/TSV parser, and bundled Sanskrit lexicon/MCQs
+├── shared/                  # Shared types, SLP1/Devanagari helpers, deduplication, and dataset loaders
 ├── src/
 │   ├── components/          # Navbar (desktop + mobile bottom bar), SentenceHighlight, ErrorBoundary
 │   ├── contexts/            # Firebase Auth context & Google Sign-In state
@@ -57,21 +60,209 @@ Sandarbha is an interactive web application designed to teach learners how surro
 
 ---
 
-## Local Development
+## Run Sandarbha-Semantic-Expert Locally on Mac and Windows
+
+You can run the same GitHub project on both operating systems. **Node.js + npm** is recommended as the common method because it works reliably across macOS and Windows without extra runtime setup issues.
+
+Repository: [Sandarbha-Semantic-Expert](https://github.com/tapaskhanra1998/Sandarbha-Semantic-Expert)
+
+**What you need:**
+- macOS (Apple Silicon or Intel) or Windows 10 / 11
+- Git + Node.js LTS + npm
+- Browser (Chrome recommended)
+
+### Part A. Install the Prerequisites
+
+#### 1. Install Git
+
+**Mac:** Open Terminal and check if Git is installed:
 
 ```bash
-# Install dependencies
-npm install
-
-# Start development server (Express + Vite on http://localhost:3000)
-npm run dev
-
-# Type-check and lint
-npm run lint
-
-# Build production bundle
-npm run build
+git --version
 ```
+
+If Git is missing, install Apple's command-line tools:
+
+```bash
+xcode-select --install
+```
+
+**Windows:** Download and install [Git for Windows](https://git-scm.com/downloads). After installation, open Git Bash or PowerShell.
+
+#### 2. Install Node.js and npm
+
+Download the LTS installer from the [Official Node.js download page](https://nodejs.org/en/download/).
+
+Choose the appropriate installer:
+
+| Computer           | Download          |
+| ------------------ | ----------------- |
+| Mac M1/M2/M3/M4/M5 | macOS ARM64       |
+| Mac Intel          | macOS x64         |
+| Windows Intel/AMD  | Windows x64 MSI   |
+| Windows ARM        | Windows ARM64 MSI |
+
+Install using the default settings, then verify in **Mac Terminal / Windows PowerShell**:
+
+```bash
+node -v
+npm -v
+git --version
+```
+
+You should see version numbers for all three.
+
+---
+
+### Part B. Run on macOS
+
+Open Terminal and execute the following commands:
+
+**Step 1 — Clone the repository**
+
+```bash
+git clone https://github.com/tapaskhanra1998/Sandarbha-Semantic-Expert.git
+```
+
+**Step 2 — Enter the project**
+
+```bash
+cd Sandarbha-Semantic-Expert
+```
+
+**Step 3 — Install dependencies**
+
+```bash
+npm install
+```
+
+Wait until the installation finishes.
+
+**Step 4 — Start the application**
+
+```bash
+npm run dev
+```
+
+**Step 5 — Open in browser**
+
+Open the local URL printed in Terminal (usually `http://localhost:3000`). Do not close Terminal while using the application.
+
+---
+
+### Part C. Run on Windows
+
+Open PowerShell and execute the following commands:
+
+**Step 1 — Clone the repository**
+
+```powershell
+git clone https://github.com/tapaskhanra1998/Sandarbha-Semantic-Expert.git
+```
+
+**Step 2 — Enter the project**
+
+```powershell
+cd Sandarbha-Semantic-Expert
+```
+
+**Step 3 — Install dependencies**
+
+```powershell
+npm install
+```
+
+**Step 4 — Start the application**
+
+```powershell
+npm run dev
+```
+
+**Step 5 — Open in Chrome**
+
+Open the local URL displayed in PowerShell (usually `http://localhost:3000`).
+
+---
+
+### Part D. Optional: Use Bun Instead of npm
+
+If you prefer Bun, you can install it separately.
+
+**Mac:**
+
+```bash
+curl -fsSL https://bun.com/install | bash
+```
+
+If an SSL error occurs, install via npm after installing Node.js:
+
+```bash
+npm install -g bun
+```
+
+**Windows PowerShell:**
+
+```powershell
+powershell -c "irm bun.sh/install.ps1 | iex"
+```
+
+Verify and run inside the repository:
+
+```bash
+bun --version
+bun install
+bun run dev
+```
+
+Official instructions: [Bun installation guide](https://bun.com/docs/installation).
+
+---
+
+### Part E. Common Errors and Solutions
+
+| Error                        | What to do                                          |
+| ---------------------------- | --------------------------------------------------- |
+| `node: command not found`    | Install Node.js LTS and reopen Terminal/PowerShell  |
+| `npm: command not found`     | Reinstall Node.js LTS                               |
+| `git: command not found`     | Install Git                                         |
+| `Missing script: dev`        | Verify you are inside `Sandarbha-Semantic-Expert`   |
+| `Cannot find module`         | Run `npm install` again                             |
+| Firebase configuration error | Check `firebase-applet-config.json` & auth domain   |
+| Port already in use          | Stop the other process using port 3000 and retry    |
+
+---
+
+### Part F. Stop and Restart the Application
+
+To stop the local server, press:
+
+```text
+Ctrl + C
+```
+
+To start it again later, enter the project directory and run `npm run dev` (you do not need to clone or install again).
+
+---
+
+### Part G. Useful Commands for Future Use
+
+| Task                    | Command         |
+| ----------------------- | --------------- |
+| Start application       | `npm run dev`   |
+| Install dependencies    | `npm install`   |
+| Build application       | `npm run build` |
+| Start production server | `npm run start` |
+| Type-check / lint       | `npm run lint`  |
+| Update dependencies     | `npm update`    |
+| Check Node version      | `node -v`       |
+
+**Important:** Always use the exact local URL displayed in your terminal (typically `http://localhost:3000`).
+
+### Recommended Cross-Platform Workflow
+
+- **MacBook (npm)**: Terminal → Clone → Install → Run
+- **Windows (npm)**: PowerShell → Clone → Install → Run
+- Keep both computers synchronized via GitHub by committing and pushing changes from one machine and running `git pull` on the other.
 
 ---
 
@@ -79,7 +270,7 @@ npm run build
 
 1. Push this repository to GitHub and import it in [Vercel](https://vercel.com/).
 2. Vercel automatically detects `vercel.json` (`npm run build`, output directory `dist`) and deploys `/api/*.ts` serverless routes.
-3. **Important for Google Sign-In**: Add your live Vercel domain (e.g. `your-app.vercel.app`) under **Firebase Console → Authentication → Settings → Authorized domains**.
+3. **Important for Google Sign-In**: Add your live Vercel domain (e.g. `your-app.vercel.app`) and `localhost` under **Firebase Console → Authentication → Settings → Authorized domains**.
 4. Review `firestore.rules` before sharing broadly with external users.
 
 ---
