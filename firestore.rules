@@ -33,14 +33,17 @@ service cloud.firestore {
     }
 
     function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'tapas.vyoma@gmail.com';
+      return isVerifiedUser()
+        && request.auth.token.email is string
+        && request.auth.token.email.lower() in [
+          'tapasvyoma@gmail.com',
+          'tapas.vyoma@gmail.com',
+          'tapaskhanra1998@gmail.com'
+        ];
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isBootstrappedAdmin();
     }
 
     // 3. Entity Validation Blueprints
@@ -125,12 +128,18 @@ service cloud.firestore {
         && data.keys().hasOnly(['uid', 'email', 'createdAt'])
         && data.uid is string
         && data.uid == adminId
+        && data.uid == request.auth.uid
         && data.uid.size() >= 1
         && data.uid.size() <= 128
         && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.email is string
         && data.email.size() >= 3
         && data.email.size() <= 254
+        && data.email.lower() in [
+          'tapasvyoma@gmail.com',
+          'tapas.vyoma@gmail.com',
+          'tapaskhanra1998@gmail.com'
+        ]
         && data.createdAt == request.time;
     }
 
@@ -222,6 +231,7 @@ service cloud.firestore {
       allow list: if isAdmin();
       allow create: if isBootstrappedAdmin()
         && isValidId(adminId)
+        && isOwner(adminId)
         && isValidAdminRecord(incoming(), adminId);
       allow update, delete: if false;
     }

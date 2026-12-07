@@ -1,8 +1,14 @@
 import { getApp, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth, type Auth } from 'firebase-admin/auth';
 import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import {
+  ADMIN_EMAILS,
+  isAuthorizedAdminEmail,
+  PRIMARY_ADMIN_EMAIL,
+} from '../../shared/adminConfig.js';
 
-export const ADMIN_EMAIL = 'tapas.vyoma@gmail.com';
+export const ADMIN_EMAIL = PRIMARY_ADMIN_EMAIL;
+export { ADMIN_EMAILS };
 
 let cachedAuth: Auth | null | undefined;
 
@@ -51,7 +57,7 @@ export async function verifyAdminAuthorizationHeader(
   const token = authorizationHeader.slice('Bearer '.length).trim();
   try {
     const decoded = await adminAuth.verifyIdToken(token);
-    if (!decoded.email_verified || decoded.email?.toLowerCase() !== ADMIN_EMAIL) {
+    if (!decoded.email_verified || !decoded.email || !isAuthorizedAdminEmail(decoded.email)) {
       return {
         ok: false,
         status: 403,

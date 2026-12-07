@@ -19,6 +19,10 @@ import {
   type EditorialOverrideRecord,
 } from '../shared/data/defaultDataset.js';
 import {
+  mergeAmarakoshaBundleIntoDataset,
+  type CompactAmarakoshaBundle,
+} from '../shared/amarakoshaLoader.js';
+import {
   mergeWordNetBundleIntoDataset,
   type CompactWordNetBundle,
 } from '../shared/wordnetLoader.js';
@@ -86,7 +90,7 @@ export function App() {
 
   const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => readGuestAttempts());
 
-  // Sync WordNet polysemous bundle + /api/dataset (if available) + Firestore editorial_overrides
+  // Sync WordNet + Amarakosha polysemous bundles + /api/dataset + Firestore editorial_overrides
   useEffect(() => {
     if (!authReady) return;
     let active = true;
@@ -94,18 +98,30 @@ export function App() {
     async function syncDataset() {
       let base: EditorialDataset = buildInitialEditorialDataset();
 
-      // 1. Hydrate full polysemous Sanskrit WordNet corpus from static bundle
-      try {
-        const wnResp = await fetch('/data/wordnet-polysemous.json');
-        const wnType = wnResp.headers.get('content-type') || '';
-        if (wnResp.ok && wnType.includes('application/json')) {
-          const wnBundle = (await wnResp.json()) as CompactWordNetBundle;
-          if (wnBundle && Array.isArray(wnBundle.words)) {
-            base = mergeWordNetBundleIntoDataset(base, wnBundle);
+      // 1. Fetch static dictionary bundles concurrently
+      const [wnResult, akResult] = await Promise.allSettled([
+        fetch('/data/wordnet-polysemous.json').then(async (resp) => {
+          const ct = resp.headers.get('content-type') || '';
+          if (resp.ok && ct.includes('application/json')) {
+            return (await resp.json()) as CompactWordNetBundle;
           }
-        }
-      } catch {
-        // Fallback smoothly to core dataset if static bundle is unreachable
+          return null;
+        }),
+        fetch('/data/amarakosha-polysemous.json').then(async (resp) => {
+          const ct = resp.headers.get('content-type') || '';
+          if (resp.ok && ct.includes('application/json')) {
+            return (await resp.json()) as CompactAmarakoshaBundle;
+          }
+          return null;
+        }),
+      ]);
+
+      // Merge WordNet first (W015..W8021), then Amarakosha (enriches + W8022+) for stable IDs
+      if (wnResult.status === 'fulfilled' && wnResult.value && Array.isArray(wnResult.value.words)) {
+        base = mergeWordNetBundleIntoDataset(base, wnResult.value);
+      }
+      if (akResult.status === 'fulfilled' && akResult.value && Array.isArray(akResult.value.words)) {
+        base = mergeAmarakoshaBundleIntoDataset(base, akResult.value);
       }
 
       // 2. Non-destructively merge server dataset overrides/additions

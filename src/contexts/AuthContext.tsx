@@ -19,11 +19,11 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
-  ADMIN_EMAIL,
   auth,
   db,
   googleProvider,
   handleFirestoreError,
+  isAuthorizedAdminEmail,
   OperationType,
 } from '../firebase.js';
 
@@ -57,10 +57,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const verifiedEmail = nextUser.emailVerified && nextUser.email;
-      const isBootstrappedAdmin =
-        Boolean(verifiedEmail) &&
-        nextUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
+      const verifiedEmail = Boolean(nextUser.emailVerified && nextUser.email);
+      const isBootstrappedAdmin = verifiedEmail && isAuthorizedAdminEmail(nextUser.email);
 
       let adminAllowed = isBootstrappedAdmin;
 
@@ -106,22 +104,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
           }
 
-          // Check or bootstrap /admins/{uid}
-          const adminRef = doc(db, 'admins', nextUser.uid);
-          try {
-            const adminSnap = await getDoc(adminRef);
-            if (adminSnap.exists()) {
+          // Maintain /admins/{uid} strictly for verified allowlisted admin emails
+          if (isBootstrappedAdmin) {
+            const adminRef = doc(db, 'admins', nextUser.uid);
+            try {
+              const adminSnap = await getDoc(adminRef);
+              if (!adminSnap.exists()) {
+                await setDoc(adminRef, {
+                  uid: nextUser.uid,
+                  email: nextUser.email.slice(0, 254),
+                  createdAt: serverTimestamp(),
+                });
+              }
               adminAllowed = true;
-            } else if (isBootstrappedAdmin) {
-              await setDoc(adminRef, {
-                uid: nextUser.uid,
-                email: nextUser.email.slice(0, 254),
-                createdAt: serverTimestamp(),
-              });
-              adminAllowed = true;
+            } catch {
+              adminAllowed = isBootstrappedAdmin;
             }
-          } catch {
-            // Non-admin users will get permission check cleanly; keep isBootstrappedAdmin check
           }
         }
       } catch (err) {

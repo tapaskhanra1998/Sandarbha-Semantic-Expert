@@ -4,11 +4,11 @@
 1. User profiles (`/users/{userId}`) contain PII (`email`, `displayName`) and are readable/writable strictly by the verified owner (`request.auth.uid == userId` and `email_verified == true`) or a verified admin.
 2. Learner quiz attempts (`/users/{userId}/attempts/{attemptId}`) cannot exist without an existing parent `/users/{userId}` document (`exists(...)` Master Gate) and must bind `userId == request.auth.uid`.
 3. Attempts are immutable once created (`allow update: if false`), and only the owner can create, list, or delete their own attempts.
-4. Admin role (`isAdmin()`) requires `email_verified == true` and either `request.auth.token.email == 'tapas.vyoma@gmail.com'` or an entry in `/admins/{uid}`. Clients cannot self-assign admin status in `/users/{userId}` or `/admins/{adminId}`.
+4. Admin role (`isAdmin()`) requires `email_verified == true` and an email strictly matching the authorized admin allowlist (`tapasvyoma@gmail.com`, `tapas.vyoma@gmail.com`, or `tapaskhanra1998@gmail.com`). Clients cannot self-assign admin status in `/users/{userId}` or `/admins/{adminId}`.
 
 ## Adversarial Test Cases ("Dirty Dozen" Rejections)
 1. Unauthenticated read/write to `/users/u1` -> `PERMISSION_DENIED`
-2. Unverified email (`email_verified: false`) pretending to be `tapas.vyoma@gmail.com` -> `PERMISSION_DENIED`
+2. Unverified email (`email_verified: false`) pretending to be `tapasvyoma@gmail.com` or `tapaskhanra1998@gmail.com` -> `PERMISSION_DENIED`
 3. User `u1` reading `/users/u2` (PII cross-read) -> `PERMISSION_DENIED`
 4. User `u1` creating `/users/u1` with shadow key `isAdmin: true` -> `PERMISSION_DENIED`
 5. User `u1` updating `createdAt` or `uid` on `/users/u1` -> `PERMISSION_DENIED`

@@ -6,10 +6,13 @@ import {
 } from './dedupe.js';
 import {
   canonicalizeHeadword,
+  describeAmarakoshaLinga,
   devanagariToIast,
   extractTargetTokenInSentence,
+  inflectCitationHeadword,
   normalizeSenseSignature,
   normalizeSentenceSignature,
+  slp1ToDevanagari,
 } from './sanskrit.js';
 import type {
   DifficultyLevel,
@@ -132,11 +135,164 @@ function cleanTripleQuotedCell(raw: string): string {
   return s.replace(/""/g, '"').replace(/\s+/g, ' ').trim();
 }
 
+function parseKoshaTextImport(
+  rawText: string,
+  existingDataset?: EditorialDataset
+): ImportValidationResult {
+  const existingWords = existingDataset?.words ?? [];
+  const existingMeanings = existingDataset?.meanings ?? [];
+  const extraAllocated = new Map<string, WordRecord>();
+
+  const titleMatch = rawText.match(/;title\{(?:<s>)?([^<}]+)(?:<\/s>)?\}/i);
+  const shortMatch = rawText.match(/;shortCode\{([^}]+)\}/i);
+  const rawTitle = titleMatch?.[1]?.trim() || shortMatch?.[1]?.trim() || 'Kosha';
+  const sourceName: SourceName =
+    rawTitle.toLowerCase().includes('namaliNg') ||
+    rawTitle.toLowerCase().includes('amar')
+      ? 'Amarakosha'
+      : slp1ToDevanagari(rawTitle) || rawTitle;
+
+  const lines = rawText.split(/\r?\n/);
+  const previewMeanings: MeaningRecord[] = [];
+  const seenKeys = new Set<string>();
+  let duplicateRows = 0;
+  let skippedRows = 0;
+  let totalRows = 0;
+
+  let curVarga = '';
+  let inBlock = false;
+  let blockIsNanartha = false;
+  let curEids: Array<{ eid: string; items: string[] }> = [];
+  let curVerseLines: string[] = [];
+
+  for (const raw of lines) {
+    const vm = raw.match(/^;v\{(?:<s>)?([^<}]+)(?:<\/s>)?\}/);
+    if (vm) curVarga = slp1ToDevanagari(vm[1]);
+
+    if (raw.startsWith('<L>')) {
+      inBlock = true;
+      blockIsNanartha = false;
+      curEids = [];
+      curVerseLines = [];
+    } else if (raw.startsWith('<info')) {
+      if (raw.includes('nAnArTa')) blockIsNanartha = true;
+    } else if (raw.startsWith('<eid>')) {
+      totalRows++;
+      const em = raw.match(/^<eid>(\d+)<syns>(?:<s>)?([^<]+)(?:<\/s>)?/);
+      if (em) {
+        curEids.push({
+          eid: em[1],
+          items: em[2]
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        });
+      } else {
+        skippedRows++;
+      }
+    } else if (inBlock && raw.startsWith('<s>')) {
+      curVerseLines.push(raw.slice(3, -4));
+    } else if (raw.startsWith('<LEND>')) {
+      inBlock = false;
+      const joinedRaw = curVerseLines.join(' ');
+      const nums = Array.from(joinedRaw.matchAll(/\.\.\s*(\d+)\s*\.\.|\((\d+)\)/g)).map(
+        (m) => m[1] || m[2]
+      );
+      const verseNum = nums.length > 0 ? nums[nums.length - 1] : '';
+      const ref = curVarga ? `${curVarga}${verseNum ? ` · ${verseNum}` : ''}` : verseNum || 'Kosha';
+      const verseDeva = slp1ToDevanagari(joinedRaw).replace(/\s+/g, ' ').trim();
+      const isNanartha = blockIsNanartha || curVarga.includes('नानार्थ');
+
+      for (const eb of curEids) {
+        if (eb.items.length === 0) {
+          skippedRows++;
+          continue;
+        }
+        const targetEntries = isNanartha ? [eb.items[0]] : eb.items;
+        for (let tIdx = 0; tIdx < targetEntries.length; tIdx++) {
+          const [hwSlp, linga = ''] = targetEntries[tIdx].split('-');
+          const stemDeva = slp1ToDevanagari(hwSlp);
+          const canon = canonicalizeHeadword(stemDeva);
+          if (!canon) {
+            skippedRows++;
+            continue;
+          }
+          const hwInflected = inflectCitationHeadword(stemDeva, linga);
+          const lingaDesc = describeAmarakoshaLinga(linga);
+          const fellows = isNanartha
+            ? eb.items.slice(1).map((sp) => {
+                const [sSlp, sL = linga] = sp.split('-');
+                return inflectCitationHeadword(slp1ToDevanagari(sSlp), sL);
+              })
+            : eb.items
+                .filter((_, idx) => idx !== tIdx)
+                .map((sp) => {
+                  const [sSlp, sL = linga] = sp.split('-');
+                  return inflectCitationHeadword(slp1ToDevanagari(sSlp), sL);
+                });
+
+          const meaningSa = fellows.slice(0, 5).join(', ') || hwInflected;
+          const resolved = resolveCanonicalWordId('', canon, existingWords, extraAllocated);
+          const senseSig = normalizeSenseSignature(meaningSa) || meaningSa;
+          const dedupeKey = `${resolved.wordId}::${String(sourceName).toLowerCase()}::${senseSig}`;
+          if (seenKeys.has(dedupeKey)) {
+            duplicateRows++;
+            continue;
+          }
+
+          const prefix =
+            String(sourceName)
+              .replace(/[^a-zA-Z]/g, '')
+              .slice(0, 3)
+              .toUpperCase() || 'KS';
+          const candidate: MeaningRecord = {
+            id: `${resolved.wordId}-${prefix}-${eb.eid}`,
+            word_id: resolved.wordId,
+            word: resolved.word,
+            entry_id: `${prefix}-${eb.eid}`,
+            source_name: sourceName,
+            source_ref: ref,
+            headword: hwInflected,
+            meaning_sa: meaningSa,
+            meaning_en: `${meaningSa} (${devanagariToIast(meaningSa)} · ${lingaDesc.posShort})`,
+            example_sa: verseDeva,
+            source_url: `https://sanskritkosha.com/?search=${encodeURIComponent(resolved.word)}`,
+            verification_status: 'verified',
+          };
+
+          if (existingMeanings.length > 0 && isDuplicateMeaningCandidate(candidate, existingMeanings)) {
+            duplicateRows++;
+            continue;
+          }
+          seenKeys.add(dedupeKey);
+          previewMeanings.push(candidate);
+        }
+      }
+    }
+  }
+
+  return {
+    sheetType: 'kosha_text',
+    totalRows,
+    validRows: previewMeanings.length,
+    skippedRows,
+    duplicateRows,
+    issues: [],
+    previewMeanings,
+    previewMcqs: [],
+  };
+}
+
 export function validateAndParseCsvImport(
   csvText: string,
   existingDataset?: EditorialDataset
 ): ImportValidationResult {
-  const rows = parseDelimitedText(csvText);
+  const cleanedRaw = csvText.replace(/^\uFEFF/, '').trim();
+  if (cleanedRaw.includes('<eid>') && cleanedRaw.includes('<syns>')) {
+    return parseKoshaTextImport(cleanedRaw, existingDataset);
+  }
+
+  const rows = parseDelimitedText(cleanedRaw);
   const issues: ValidationIssue[] = [];
 
   if (rows.length < 2) {

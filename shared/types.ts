@@ -115,7 +115,7 @@ export interface ValidationIssue {
 }
 
 export interface ImportValidationResult {
-  sheetType: 'word_entries' | 'mcqs' | 'wordnet_linked' | 'unknown';
+  sheetType: 'word_entries' | 'mcqs' | 'wordnet_linked' | 'kosha_text' | 'unknown';
   totalRows: number;
   validRows: number;
   skippedRows: number;

@@ -2,6 +2,11 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
+import {
+  ADMIN_EMAILS,
+  isAuthorizedAdminEmail,
+  PRIMARY_ADMIN_EMAIL,
+} from '../shared/adminConfig.js';
 
 const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
@@ -9,7 +14,8 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export const ADMIN_EMAIL = 'tapas.vyoma@gmail.com';
+export const ADMIN_EMAIL = PRIMARY_ADMIN_EMAIL;
+export { ADMIN_EMAILS, isAuthorizedAdminEmail };
 
 export enum OperationType {
   CREATE = 'create',

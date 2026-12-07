@@ -437,18 +437,18 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
 
           <div className="space-y-2">
             <label htmlFor="csv-file" className="block text-xs font-medium text-slate-700">
-              Or Upload Exported .CSV / .TSV File
+              Or Upload Exported .CSV / .TSV / Kosha .TXT File
             </label>
             <label
               htmlFor="csv-file"
               className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
             >
               <Upload className="h-4 w-4" />
-              Choose CSV / TSV File
+              Choose CSV / TSV / Kosha File
               <input
                 id="csv-file"
                 type="file"
-                accept=".csv,.tsv,text/csv"
+                accept=".csv,.tsv,.txt,text/csv,text/plain"
                 onChange={handleFileUpload}
                 className="hidden"
               />
