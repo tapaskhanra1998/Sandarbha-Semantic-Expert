@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, Clock, ExternalLink, HelpCircle, Search } from 'lucide-react';
 import type { HydratedMcq, MeaningRecord, SourceName, WordRecord } from '../../shared/types.js';
 
@@ -13,6 +13,8 @@ interface WordExplorerScreenProps {
   onQuizWord: (wordId: string) => void;
 }
 
+const PAGE_SIZE = 40;
+
 export function WordExplorerScreen({
   words,
   meanings,
@@ -25,6 +27,50 @@ export function WordExplorerScreen({
 }: WordExplorerScreenProps) {
   const [search, setSearch] = useState(initialSearch);
   const [sourceFilter, setSourceFilter] = useState<'All' | SourceName>('All');
+  const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleLimit(PAGE_SIZE);
+  }, [search]);
+
+  // Pre-index meanings & MCQs by word_id in O(M) so rendering never runs nested .filter()
+  const { meaningsByWord, wordCountsBySource, availableSources, mcqCountByWord } = useMemo(() => {
+    const mMap = new Map<string, MeaningRecord[]>();
+    const countsMap = new Map<string, { am: number; wn: number; other: number }>();
+    const sourcesSet = new Set<string>(['Amarakosha', 'Sanskrit WordNet']);
+
+    for (const m of meanings) {
+      let arr = mMap.get(m.word_id);
+      if (!arr) {
+        arr = [];
+        mMap.set(m.word_id, arr);
+      }
+      arr.push(m);
+
+      let c = countsMap.get(m.word_id);
+      if (!c) {
+        c = { am: 0, wn: 0, other: 0 };
+        countsMap.set(m.word_id, c);
+      }
+      if (m.source_name === 'Amarakosha') c.am += 1;
+      else if (m.source_name === 'Sanskrit WordNet') c.wn += 1;
+      else c.other += 1;
+
+      if (m.source_name) sourcesSet.add(String(m.source_name));
+    }
+
+    const qCountMap = new Map<string, number>();
+    for (const q of verifiedMcqs) {
+      qCountMap.set(q.word_id, (qCountMap.get(q.word_id) ?? 0) + 1);
+    }
+
+    return {
+      meaningsByWord: mMap,
+      wordCountsBySource: countsMap,
+      availableSources: Array.from(sourcesSet),
+      mcqCountByWord: qCountMap,
+    };
+  }, [meanings, verifiedMcqs]);
 
   const filteredWords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -38,16 +84,21 @@ export function WordExplorerScreen({
       ) {
         return true;
       }
-      return meanings.some(
+      const list = meaningsByWord.get(w.word_id) ?? [];
+      return list.some(
         (m) =>
-          m.word_id === w.word_id &&
-          (m.meaning_en.toLowerCase().includes(q) ||
-            m.meaning_sa.includes(q) ||
-            m.headword.includes(q) ||
-            m.source_ref.toLowerCase().includes(q))
+          m.meaning_en.toLowerCase().includes(q) ||
+          m.meaning_sa.includes(q) ||
+          m.headword.includes(q) ||
+          m.source_ref.toLowerCase().includes(q)
       );
     });
-  }, [words, meanings, search]);
+  }, [words, meaningsByWord, search]);
+
+  const visibleWords = useMemo(
+    () => filteredWords.slice(0, visibleLimit),
+    [filteredWords, visibleLimit]
+  );
 
   const activeWord =
     filteredWords.find((w) => w.word_id === selectedWordId) ??
@@ -56,15 +107,15 @@ export function WordExplorerScreen({
 
   const activeMeanings = useMemo(() => {
     if (!activeWord) return [];
+    const list = meaningsByWord.get(activeWord.word_id) ?? [];
     const q = search.trim().toLowerCase();
-    return meanings.filter((m) => {
-      if (m.word_id !== activeWord.word_id) return false;
+    return list.filter((m) => {
       if (sourceFilter !== 'All' && m.source_name !== sourceFilter) return false;
       if (!q) return true;
-      // If query matched the headword itself, show all senses of that headword
       if (
         activeWord.word.includes(q) ||
-        activeWord.transliteration.toLowerCase().includes(q)
+        activeWord.transliteration.toLowerCase().includes(q) ||
+        activeWord.word_id.toLowerCase().includes(q)
       ) {
         return true;
       }
@@ -75,22 +126,22 @@ export function WordExplorerScreen({
         m.source_ref.toLowerCase().includes(q)
       );
     });
-  }, [activeWord, meanings, sourceFilter, search]);
+  }, [activeWord, meaningsByWord, sourceFilter, search]);
 
-  const activeMcqCount = activeWord
-    ? verifiedMcqs.filter((q) => q.word_id === activeWord.word_id).length
-    : 0;
+  const activeMcqCount = activeWord ? mcqCountByWord.get(activeWord.word_id) ?? 0 : 0;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-medium text-slate-500">Lexical Reference</p>
+          <p className="text-xs font-medium text-slate-500">
+            Lexical Reference · {words.length.toLocaleString()} Polysemous Headwords
+          </p>
           <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
             Sanskrit Word Explorer
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Inspect verified polysemous senses from Amarakosha and Sanskrit WordNet before practicing.
+            Inspect verified polysemous senses from Amarakosha, Sanskrit WordNet, and imported koshas.
           </p>
         </div>
 
@@ -101,36 +152,47 @@ export function WordExplorerScreen({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by Devanagari, gloss, or synset..."
+            placeholder="Filter by Devanagari, IAST, gloss, or synset..."
             aria-label="Filter Sanskrit words"
-            className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+            className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
           />
         </div>
       </div>
 
       {/* Mobile Horizontal Word Strip */}
       <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-1">
-        {filteredWords.length === 0 ? (
+        {visibleWords.length === 0 ? (
           <p className="text-xs text-slate-500">No matching Sanskrit words found.</p>
         ) : (
-          filteredWords.map((w) => {
-            const isSelected = activeWord?.word_id === w.word_id;
-            return (
+          <>
+            {visibleWords.map((w) => {
+              const isSelected = activeWord?.word_id === w.word_id;
+              return (
+                <button
+                  key={`mob-${w.word_id}`}
+                  type="button"
+                  onClick={() => onSelectWord(w.word_id)}
+                  className={`min-h-[44px] rounded-lg border px-3.5 py-2 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isSelected
+                      ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-semibold'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="font-sa">{w.word}</span>{' '}
+                  <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
+                </button>
+              );
+            })}
+            {filteredWords.length > visibleLimit && (
               <button
-                key={`mob-${w.word_id}`}
                 type="button"
-                onClick={() => onSelectWord(w.word_id)}
-                className={`min-h-[44px] rounded-lg border px-3.5 py-2 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isSelected
-                    ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-semibold'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
+                onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+                className="min-h-[44px] rounded-lg border border-slate-300 bg-slate-50 px-3.5 py-2 text-xs font-medium text-[#1E40AF] whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <span className="font-sa">{w.word}</span>{' '}
-                <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
+                +{Math.min(PAGE_SIZE, filteredWords.length - visibleLimit)} more
               </button>
-            );
-          })
+            )}
+          </>
         )}
       </div>
 
@@ -139,23 +201,18 @@ export function WordExplorerScreen({
         <aside className="hidden lg:block lg:col-span-4 space-y-2">
           <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600 flex items-center justify-between">
-              <span>Headwords ({filteredWords.length})</span>
+              <span>Headwords ({filteredWords.length.toLocaleString()})</span>
               <span>Amarakosha · WordNet</span>
             </div>
-            {filteredWords.length === 0 ? (
+            {visibleWords.length === 0 ? (
               <div className="p-6 text-center text-sm text-slate-500">
                 No matching Sanskrit words found for &ldquo;{search}&rdquo;.
               </div>
             ) : (
               <div className="divide-y divide-slate-100 max-h-[560px] overflow-y-auto">
-                {filteredWords.map((w) => {
+                {visibleWords.map((w) => {
                   const isSelected = activeWord?.word_id === w.word_id;
-                  const amCount = meanings.filter(
-                    (m) => m.word_id === w.word_id && m.source_name === 'Amarakosha'
-                  ).length;
-                  const wnCount = meanings.filter(
-                    (m) => m.word_id === w.word_id && m.source_name === 'Sanskrit WordNet'
-                  ).length;
+                  const c = wordCountsBySource.get(w.word_id) ?? { am: 0, wn: 0, other: 0 };
                   return (
                     <button
                       key={w.word_id}
@@ -175,11 +232,24 @@ export function WordExplorerScreen({
                         <span className="font-mono-tabular text-xs text-slate-400">{w.word_id}</span>
                       </div>
                       <p className="mt-1 font-mono-tabular text-xs text-slate-500">
-                        Amarakosha: {amCount} · WordNet: {wnCount}
+                        Amarakosha: {c.am} · WordNet: {c.wn}
+                        {c.other > 0 ? ` · Kosha: ${c.other}` : ''}
                       </p>
                     </button>
                   );
                 })}
+                {filteredWords.length > visibleLimit && (
+                  <div className="p-3 text-center bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((prev) => prev + PAGE_SIZE)}
+                      className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                    >
+                      Load next {Math.min(PAGE_SIZE, filteredWords.length - visibleLimit)} of{' '}
+                      {(filteredWords.length - visibleLimit).toLocaleString()} remaining headwords →
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -234,7 +304,7 @@ export function WordExplorerScreen({
                 {/* Source Filter Bar */}
                 <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
                   <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-                    {(['All', 'Amarakosha', 'Sanskrit WordNet'] as const).map((src) => (
+                    {(['All', ...availableSources] as const).map((src) => (
                       <button
                         key={src}
                         type="button"
@@ -273,7 +343,11 @@ export function WordExplorerScreen({
                           <span className="font-medium text-slate-700">{entry.source_name}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono-tabular">
-                            {entry.source_name === 'Amarakosha' ? 'Verse' : 'Synset'}{' '}
+                            {entry.source_name === 'Amarakosha'
+                              ? 'Verse'
+                              : entry.source_name === 'Sanskrit WordNet'
+                              ? 'Synset'
+                              : 'Ref'}{' '}
                             {entry.source_ref}
                           </span>
                         </div>

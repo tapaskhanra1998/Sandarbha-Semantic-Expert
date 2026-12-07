@@ -15,8 +15,13 @@ import {
   applyEditorialOverrides,
   buildInitialEditorialDataset,
   computeHydratedMcqs,
+  mergeEditorialDatasets,
   type EditorialOverrideRecord,
 } from '../shared/data/defaultDataset.js';
+import {
+  mergeWordNetBundleIntoDataset,
+  type CompactWordNetBundle,
+} from '../shared/wordnetLoader.js';
 import type {
   EditorialDataset,
   HydratedMcq,
@@ -81,7 +86,7 @@ export function App() {
 
   const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => readGuestAttempts());
 
-  // Sync shared editorial dataset from /api/dataset (if available) + Firestore editorial_overrides
+  // Sync WordNet polysemous bundle + /api/dataset (if available) + Firestore editorial_overrides
   useEffect(() => {
     if (!authReady) return;
     let active = true;
@@ -89,26 +94,35 @@ export function App() {
     async function syncDataset() {
       let base: EditorialDataset = buildInitialEditorialDataset();
 
+      // 1. Hydrate full polysemous Sanskrit WordNet corpus from static bundle
+      try {
+        const wnResp = await fetch('/data/wordnet-polysemous.json');
+        const wnType = wnResp.headers.get('content-type') || '';
+        if (wnResp.ok && wnType.includes('application/json')) {
+          const wnBundle = (await wnResp.json()) as CompactWordNetBundle;
+          if (wnBundle && Array.isArray(wnBundle.words)) {
+            base = mergeWordNetBundleIntoDataset(base, wnBundle);
+          }
+        }
+      } catch {
+        // Fallback smoothly to core dataset if static bundle is unreachable
+      }
+
+      // 2. Non-destructively merge server dataset overrides/additions
       try {
         const dsResp = await fetch('/api/dataset');
         const contentType = dsResp.headers.get('content-type') || '';
         if (dsResp.ok && contentType.includes('application/json')) {
           const dsData = (await dsResp.json()) as Partial<FullDatasetResponse>;
           if (dsData && Array.isArray(dsData.mcqs) && Array.isArray(dsData.meanings)) {
-            base = {
-              words: dsData.words ?? base.words,
-              meanings: dsData.meanings,
-              sentences: dsData.sentences ?? base.sentences,
-              mcqs: dsData.mcqs,
-              explanations: dsData.explanations ?? base.explanations,
-              reviews: dsData.reviews ?? base.reviews,
-            };
+            base = mergeEditorialDatasets(base, dsData);
           }
         }
       } catch {
-        // Bundled fallback already covers static / serverless deployments
+        // Static / serverless fallback works cleanly
       }
 
+      // 3. Apply persisted Firestore editorial_overrides (imported Koshas & review status updates)
       try {
         const overridesRef = collection(db, 'editorial_overrides');
         const q = isAdmin
@@ -132,7 +146,7 @@ export function App() {
         });
         base = applyEditorialOverrides(base, overrides);
       } catch {
-        // Keep base dataset if offline or overrides collection not yet populated
+        // Keep merged dataset if offline or overrides collection not yet populated
       }
 
       if (active) {

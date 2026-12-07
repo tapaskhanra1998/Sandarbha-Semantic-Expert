@@ -1,3 +1,4 @@
+import { filterUniqueQuizMcqs } from '../../shared/dedupe.js';
 import type { HydratedMcq, LearnerAttempt } from '../../shared/types.js';
 import type { QuizSessionConfig } from '../types/app.js';
 
@@ -21,19 +22,20 @@ export function buildQuizDeck(
   sessionConfig: QuizSessionConfig,
   attempts: LearnerAttempt[]
 ): HydratedMcq[] {
+  const uniqueMcqs = filterUniqueQuizMcqs(verifiedMcqs);
   const difficultWordIds = getDifficultWordIds(attempts);
-  let list = verifiedMcqs;
+  let list = uniqueMcqs;
 
   if (sessionConfig.mode === 'word' && sessionConfig.wordId) {
-    list = verifiedMcqs.filter((q) => q.word_id === sessionConfig.wordId);
+    list = uniqueMcqs.filter((q) => q.word_id === sessionConfig.wordId);
   } else if (sessionConfig.mode === 'difficult') {
-    const diff = verifiedMcqs.filter((q) => difficultWordIds.has(q.word_id));
-    list = diff.length > 0 ? diff : verifiedMcqs.slice(0, 10);
+    const diff = uniqueMcqs.filter((q) => difficultWordIds.has(q.word_id));
+    list = diff.length > 0 ? diff : uniqueMcqs.slice(0, 10);
   } else if (sessionConfig.mode === 'demo10') {
     const demoIds = ['Q001', 'Q011', 'Q021', 'Q031', 'Q039', 'Q047', 'Q057', 'Q063', 'Q069', 'Q075'];
-    const byId = new Map(verifiedMcqs.map((q) => [q.mcq_id, q]));
+    const byId = new Map(uniqueMcqs.map((q) => [q.mcq_id, q]));
     const curated = demoIds.map((id) => byId.get(id)).filter((x): x is HydratedMcq => Boolean(x));
-    list = curated.length > 0 ? curated : verifiedMcqs.slice(0, 10);
+    list = curated.length > 0 ? curated : uniqueMcqs.slice(0, 10);
   }
 
   if (sessionConfig.startMcqId) {
@@ -43,7 +45,7 @@ export function buildQuizDeck(
       return [target, ...list.slice(0, foundIdx), ...list.slice(foundIdx + 1)];
     }
     if (foundIdx === -1) {
-      const fromAll = verifiedMcqs.find((q) => q.mcq_id === sessionConfig.startMcqId);
+      const fromAll = uniqueMcqs.find((q) => q.mcq_id === sessionConfig.startMcqId);
       if (fromAll) return [fromAll, ...list];
     }
   }

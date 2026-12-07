@@ -1,3 +1,9 @@
+import {
+  deduplicateEditorialDataset,
+  deduplicateMeanings,
+  deduplicateMcqs,
+  resolveCanonicalWordId,
+} from '../dedupe.js';
 import type {
   EditorialDataset,
   ExplanationRecord,
@@ -71,31 +77,35 @@ export function computeHydratedMcqs(
   const wordMap = new Map(ds.words.map((w) => [w.word_id, w]));
   const expMap = new Map(ds.explanations.map((e) => [e.mcq_id, e]));
 
-  return ds.mcqs
-    .filter((m) => (onlyVerified ? m.verification_status === 'verified' : true))
-    .map((m) => {
-      const w = wordMap.get(m.word_id);
-      const exp = expMap.get(m.mcq_id) ?? {
-        explanation_id: `E-${m.mcq_id}`,
-        mcq_id: m.mcq_id,
-        context_clue_sa: m.sentence_sa,
-        context_clue_en: 'Contextual clues in the sentence.',
-        grammatical_clue: 'Grammatical agreement in context.',
-        why_correct: `Selected sense matches ${m.source_name} (${m.source_ref}).`,
-        why_wrong: [
-          'Option A evaluation.',
-          'Option B evaluation.',
-          'Option C evaluation.',
-          'Option D evaluation.',
-        ] as [string, string, string, string],
-      };
-      return {
-        ...m,
-        word: w?.word ?? m.target_word,
-        transliteration: w?.transliteration ?? '',
-        explanation: exp,
-      };
-    });
+  const filtered = onlyVerified
+    ? ds.mcqs.filter((m) => m.verification_status === 'verified')
+    : ds.mcqs;
+
+  const unique = deduplicateMcqs(filtered);
+
+  return unique.map((m) => {
+    const w = wordMap.get(m.word_id);
+    const exp = expMap.get(m.mcq_id) ?? {
+      explanation_id: `E-${m.mcq_id}`,
+      mcq_id: m.mcq_id,
+      context_clue_sa: m.sentence_sa,
+      context_clue_en: 'Contextual clues in the sentence.',
+      grammatical_clue: 'Grammatical agreement in context.',
+      why_correct: `Selected sense matches ${m.source_name} (${m.source_ref}).`,
+      why_wrong: [
+        'Option A evaluation.',
+        'Option B evaluation.',
+        'Option C evaluation.',
+        'Option D evaluation.',
+      ] as [string, string, string, string],
+    };
+    return {
+      ...m,
+      word: w?.word ?? m.target_word,
+      transliteration: w?.transliteration ?? '',
+      explanation: exp,
+    };
+  });
 }
 
 export function buildFullEditorialDataset(): FullEditorialDataset {
@@ -169,21 +179,28 @@ export function mergeImportedEntries(
     reviews: [...ds.reviews],
   };
 
+  const extraAllocated = new Map<string, WordRecord>();
+
   if (payload.meanings && payload.meanings.length > 0) {
     const existingIds = new Set(next.meanings.map((m) => m.id));
-    const existingWordIds = new Set(next.words.map((w) => w.word_id));
 
-    for (const m of payload.meanings) {
-      if (!existingWordIds.has(m.word_id)) {
-        next.words.push({
-          word_id: m.word_id,
-          word: m.word,
-          transliteration: m.word_id,
-          grammar_note: m.headword,
-          summary_en: `Imported lexical entry for ${m.word}.`,
-        });
-        existingWordIds.add(m.word_id);
+    for (const rawMeaning of payload.meanings) {
+      const resolved = resolveCanonicalWordId(
+        rawMeaning.word_id,
+        rawMeaning.word || rawMeaning.headword,
+        next.words,
+        extraAllocated
+      );
+      if (resolved.created) {
+        next.words.push(resolved.created);
       }
+
+      const m: MeaningRecord = {
+        ...rawMeaning,
+        word_id: resolved.wordId,
+        word: resolved.word,
+      };
+
       if (existingIds.has(m.id)) {
         next.meanings = next.meanings.map((item) => (item.id === m.id ? m : item));
       } else {
@@ -191,23 +208,28 @@ export function mergeImportedEntries(
         existingIds.add(m.id);
       }
     }
+    next.meanings = deduplicateMeanings(next.meanings);
   }
 
   if (payload.mcqs && payload.mcqs.length > 0) {
     const existingMcqIds = new Set(next.mcqs.map((q) => q.mcq_id));
-    const existingWordIds = new Set(next.words.map((w) => w.word_id));
 
-    for (const h of payload.mcqs) {
-      if (!existingWordIds.has(h.word_id)) {
-        next.words.push({
-          word_id: h.word_id,
-          word: h.word,
-          transliteration: h.transliteration || h.word_id,
-          grammar_note: h.target_word,
-          summary_en: `Imported word entry for ${h.word}.`,
-        });
-        existingWordIds.add(h.word_id);
+    for (const rawHydrated of payload.mcqs) {
+      const resolved = resolveCanonicalWordId(
+        rawHydrated.word_id,
+        rawHydrated.word || rawHydrated.target_word,
+        next.words,
+        extraAllocated
+      );
+      if (resolved.created) {
+        next.words.push(resolved.created);
       }
+
+      const h: HydratedMcq = {
+        ...rawHydrated,
+        word_id: resolved.wordId,
+        word: resolved.word,
+      };
 
       const { explanation, word: _w, transliteration: _t, ...mcqOnly } = h;
 
@@ -246,7 +268,55 @@ export function mergeImportedEntries(
     }
   }
 
-  return next;
+  return deduplicateEditorialDataset(next);
+}
+
+export function mergeEditorialDatasets(
+  base: EditorialDataset,
+  incoming: Partial<EditorialDataset>
+): EditorialDataset {
+  const existingWordIds = new Set(base.words.map((w) => w.word_id));
+  const mergedWords = [...base.words];
+  for (const w of incoming.words ?? []) {
+    if (!existingWordIds.has(w.word_id)) {
+      existingWordIds.add(w.word_id);
+      mergedWords.push(w);
+    }
+  }
+
+  const existingMeaningById = new Map(base.meanings.map((m) => [m.id, m]));
+  for (const m of incoming.meanings ?? []) {
+    existingMeaningById.set(m.id, m);
+  }
+
+  const existingMcqById = new Map(base.mcqs.map((q) => [q.mcq_id, q]));
+  for (const q of incoming.mcqs ?? []) {
+    existingMcqById.set(q.mcq_id, q);
+  }
+
+  const existingSentenceById = new Map(base.sentences.map((s) => [s.sentence_id, s]));
+  for (const s of incoming.sentences ?? []) {
+    existingSentenceById.set(s.sentence_id, s);
+  }
+
+  const existingExpById = new Map(base.explanations.map((e) => [e.mcq_id, e]));
+  for (const e of incoming.explanations ?? []) {
+    existingExpById.set(e.mcq_id, e);
+  }
+
+  const existingRevById = new Map(base.reviews.map((r) => [`${r.target_type}:${r.target_id}`, r]));
+  for (const r of incoming.reviews ?? []) {
+    existingRevById.set(`${r.target_type}:${r.target_id}`, r);
+  }
+
+  return deduplicateEditorialDataset({
+    words: mergedWords,
+    meanings: Array.from(existingMeaningById.values()),
+    sentences: Array.from(existingSentenceById.values()),
+    mcqs: Array.from(existingMcqById.values()),
+    explanations: Array.from(existingExpById.values()),
+    reviews: Array.from(existingRevById.values()),
+  });
 }
 
 export interface EditorialOverrideRecord {

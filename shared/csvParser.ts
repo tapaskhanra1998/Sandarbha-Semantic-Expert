@@ -1,11 +1,26 @@
+import {
+  buildWordCanonicalLookup,
+  isDuplicateMcqCandidate,
+  isDuplicateMeaningCandidate,
+  resolveCanonicalWordId,
+} from './dedupe.js';
+import {
+  canonicalizeHeadword,
+  devanagariToIast,
+  extractTargetTokenInSentence,
+  normalizeSenseSignature,
+  normalizeSentenceSignature,
+} from './sanskrit.js';
 import type {
+  DifficultyLevel,
+  EditorialDataset,
+  HydratedMcq,
   ImportValidationResult,
   MeaningRecord,
-  HydratedMcq,
   SourceName,
   ValidationIssue,
   VerificationStatus,
-  DifficultyLevel,
+  WordRecord,
 } from './types.js';
 
 /**
@@ -15,7 +30,6 @@ export function parseDelimitedText(input: string): string[][] {
   const trimmed = input.replace(/^\uFEFF/, '').trim();
   if (!trimmed) return [];
 
-  // Auto-detect tab vs comma on the header line
   const firstNewline = trimmed.indexOf('\n');
   const headerLine = firstNewline === -1 ? trimmed : trimmed.slice(0, firstNewline);
   const tabCount = (headerLine.match(/\t/g) || []).length;
@@ -78,6 +92,14 @@ const KNOWN_WORD_BY_ID: Record<string, string> = {
   W004: 'कर',
   W005: 'अक्ष',
   W006: 'रस',
+  W007: 'शास्त्र',
+  W008: 'हरि',
+  W009: 'अर्थ',
+  W010: 'धर्म',
+  W011: 'काल',
+  W012: 'गुण',
+  W013: 'फल',
+  W014: 'पद',
 };
 
 function normalizeVerificationStatus(raw: string): VerificationStatus {
@@ -87,16 +109,33 @@ function normalizeVerificationStatus(raw: string): VerificationStatus {
   return 'pending';
 }
 
-function normalizeSourceName(raw: string, url: string): SourceName {
-  const lower = raw.toLowerCase();
-  if (lower.includes('amarakosha')) return 'Amarakosha';
-  if (lower.includes('wordnet')) return 'Sanskrit WordNet';
-  if (url.includes('sanskritkosha.com')) return 'Amarakosha';
-  if (url.includes('indowordnet')) return 'Sanskrit WordNet';
-  return 'Other';
+export function normalizeSourceName(raw: string, url: string): SourceName {
+  const trimmed = raw.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('amarakosha') || url.includes('sanskritkosha.com')) {
+    return 'Amarakosha';
+  }
+  if (lower.includes('wordnet') || url.includes('indowordnet')) {
+    return 'Sanskrit WordNet';
+  }
+  if (trimmed) {
+    return trimmed;
+  }
+  return 'Kosha';
 }
 
-export function validateAndParseCsvImport(csvText: string): ImportValidationResult {
+function cleanTripleQuotedCell(raw: string): string {
+  let s = (raw || '').trim();
+  while (s.startsWith('"') && s.endsWith('"') && s.length >= 2) {
+    s = s.slice(1, -1).trim();
+  }
+  return s.replace(/""/g, '"').replace(/\s+/g, ' ').trim();
+}
+
+export function validateAndParseCsvImport(
+  csvText: string,
+  existingDataset?: EditorialDataset
+): ImportValidationResult {
   const rows = parseDelimitedText(csvText);
   const issues: ValidationIssue[] = [];
 
@@ -112,6 +151,7 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
       totalRows: 0,
       validRows: 0,
       skippedRows: 0,
+      duplicateRows: 0,
       issues,
       previewMeanings: [],
       previewMcqs: [],
@@ -119,31 +159,160 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
   }
 
   const headers = rows[0].map((h) => h.toLowerCase().trim());
+  const existingWords = existingDataset?.words ?? [];
+  const existingMeanings = existingDataset?.meanings ?? [];
+  const existingMcqs = existingDataset?.mcqs ?? [];
+  const extraAllocated = new Map<string, WordRecord>();
 
-  // Detect Word Entries format (matches Sanskrit_Word_Dataset_Yask_Project.xlsx_-_Word_Entries.csv)
-  if (headers.includes('entry_id') && headers.includes('meaning_en')) {
+  // 1. Detect Sanskrit WordNet linked TSV format
+  if (headers.includes('sanskrit_synset') && headers.includes('sanskrit_gloss')) {
     const idx = (name: string) => headers.indexOf(name);
-    const colWordId = idx('word_id');
-    const colWord = idx('word');
-    const colEntryId = idx('entry_id');
-    const colSourceName = idx('source_name');
-    const colSourceRef =
-      idx('source_verse/synset_id') !== -1
-        ? idx('source_verse/synset_id')
-        : idx('source_ref');
-    const colHeadword = idx('headword');
-    const colMeaningSa = idx('meaning_sa');
-    const colMeaningEn = idx('meaning_en');
-    const colExampleSa = idx('example_sa');
-    const colSourceUrl = idx('source_url');
-    const colStatus = idx('verification_status');
+    const colHindiId = idx('hindi_id');
+    const colEnId = idx('english_id');
+    const colEnSyn = idx('english_synset_words');
+    const colEnGloss = idx('english_gloss');
+    const colSaSyn = idx('sanskrit_synset');
+    const colSaGloss = idx('sanskrit_gloss');
+
+    const previewMeanings: MeaningRecord[] = [];
+    const seenKeys = new Set<string>();
+    let skippedRows = 0;
+    let duplicateRows = 0;
+
+    for (let r = 1; r < rows.length; r++) {
+      const cols = rows[r];
+      const get = (c: number) => (c >= 0 && c < cols.length ? cleanTripleQuotedCell(cols[c]) : '');
+
+      const saSyn = get(colSaSyn);
+      const enSyn = get(colEnSyn);
+      if (!saSyn || saSyn === 'NA' || !enSyn) {
+        skippedRows++;
+        continue;
+      }
+
+      const hindiId = get(colHindiId);
+      const enId = get(colEnId);
+      const enGloss = get(colEnGloss);
+      const saGlossRaw = get(colSaGloss);
+
+      let defSa = '';
+      let exSa = '';
+      const semiIdx = saGlossRaw.indexOf(';');
+      if (semiIdx !== -1) {
+        defSa = saGlossRaw.slice(0, semiIdx).replace(/[।.\s]+$/, '').trim();
+        exSa = saGlossRaw.slice(semiIdx + 1).replace(/^["\s;]+|["\s;]+$/g, '').trim();
+      } else {
+        exSa = saGlossRaw.replace(/^["\s;]+|["\s;]+$/g, '').trim();
+      }
+
+      const shortLabel = enSyn
+        .split(',')
+        .map((p) => p.replace(/_/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(', ');
+      const fullEn = enGloss ? `${shortLabel} — ${enGloss}` : shortLabel;
+
+      const lemmas = saSyn
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x && !x.includes(' ') && /[\u0900-\u097F]/.test(x));
+
+      for (const lemma of lemmas) {
+        const resolved = resolveCanonicalWordId('', lemma, existingWords, extraAllocated);
+        const senseSig = normalizeSenseSignature(shortLabel);
+        const dedupeKey = `${resolved.wordId}::sanskrit wordnet::${senseSig}`;
+        if (seenKeys.has(dedupeKey)) {
+          duplicateRows++;
+          continue;
+        }
+        seenKeys.add(dedupeKey);
+
+        const targetTok = extractTargetTokenInSentence(exSa, lemma, resolved.word);
+        const candidate: MeaningRecord = {
+          id: `${resolved.wordId}-WN-${hindiId || enId || r + 1}`,
+          word_id: resolved.wordId,
+          word: resolved.word,
+          entry_id: `WN-${hindiId || enId || r + 1}`,
+          source_name: 'Sanskrit WordNet',
+          source_ref: hindiId || enId || `row-${r + 1}`,
+          headword: lemma,
+          meaning_sa: defSa,
+          meaning_en: fullEn,
+          example_sa: targetTok ? exSa : '',
+          source_url: `https://www.cfilt.iitb.ac.in/indowordnet/wordnet?langno=13&query=${encodeURIComponent(lemma)}`,
+          verification_status: 'verified',
+        };
+
+        if (isDuplicateMeaningCandidate(candidate, existingMeanings)) {
+          duplicateRows++;
+          continue;
+        }
+        previewMeanings.push(candidate);
+      }
+    }
+
+    return {
+      sheetType: 'wordnet_linked',
+      totalRows: rows.length - 1,
+      validRows: previewMeanings.length,
+      skippedRows,
+      duplicateRows,
+      issues,
+      previewMeanings,
+      previewMcqs: [],
+    };
+  }
+
+  // 2. Detect Word Entries / Amarakosha / Kosha CSV format
+  const hasMeaningCol =
+    headers.includes('meaning_en') ||
+    headers.includes('meaning') ||
+    headers.includes('sense') ||
+    headers.includes('gloss');
+  const hasWordCol =
+    headers.includes('entry_id') ||
+    headers.includes('word') ||
+    headers.includes('headword') ||
+    headers.includes('word_id');
+
+  if (hasMeaningCol && hasWordCol && !headers.includes('option_a')) {
+    const firstIdx = (...names: string[]) => {
+      for (const n of names) {
+        const i = headers.indexOf(n);
+        if (i !== -1) return i;
+      }
+      return -1;
+    };
+
+    const colWordId = firstIdx('word_id');
+    const colWord = firstIdx('word', 'headword', 'lemma');
+    const colEntryId = firstIdx('entry_id', 'id');
+    const colSourceName = firstIdx('source_name', 'source', 'kosha', 'dictionary');
+    const colSourceRef = firstIdx(
+      'source_verse/synset_id',
+      'source_ref',
+      'verse',
+      'kanda_verse',
+      'synset_id',
+      'ref'
+    );
+    const colHeadword = firstIdx('headword', 'word', 'lemma');
+    const colMeaningSa = firstIdx('meaning_sa', 'sanskrit_meaning', 'synonym_sa', 'synonyms');
+    const colMeaningEn = firstIdx('meaning_en', 'meaning', 'sense', 'gloss');
+    const colExampleSa = firstIdx('example_sa', 'example', 'sentence_sa');
+    const colSourceUrl = firstIdx('source_url', 'url');
+    const colStatus = firstIdx('verification_status', 'status');
 
     const previewMeanings: MeaningRecord[] = [];
     const seenIds = new Set<string>();
+    const seenSemanticKeys = new Set<string>();
     let skippedRows = 0;
+    let duplicateRows = 0;
 
     let lastWordId = '';
     let lastWord = '';
+    const { byCanonicalWord } = buildWordCanonicalLookup(existingWords);
 
     for (let r = 1; r < rows.length; r++) {
       const cols = rows[r];
@@ -162,7 +331,6 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
       const rawSourceUrl = get(colSourceUrl);
       const rawStatus = get(colStatus);
 
-      // Skip trailing blank/placeholder spreadsheet rows (e.g., ",,,,0,,,,,,")
       const hasMeaning = Boolean(rawMeaningEn || rawMeaningSa);
       if (!rawWordId && !rawEntryId && !hasMeaning) {
         skippedRows++;
@@ -179,41 +347,58 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
         continue;
       }
 
-      const wordId = rawWordId || lastWordId || 'W000';
-      if (rawWordId) lastWordId = rawWordId;
+      const candidateRawWord = rawWord || rawHeadword || lastWord || '';
+      const canonCandidate = canonicalizeHeadword(candidateRawWord);
 
-      let word = rawWord || lastWord || rawHeadword.replace(/[ःम्]$/, '');
-      if (KNOWN_WORD_BY_ID[wordId] && rawWord && rawWord !== KNOWN_WORD_BY_ID[wordId]) {
-        issues.push({
-          row: rowNum,
-          severity: 'warning',
-          field: 'word',
-          message: `Normalized word '${rawWord}' to '${KNOWN_WORD_BY_ID[wordId]}' for ${wordId} (${rawHeadword}).`,
-        });
+      let wordId = rawWordId || '';
+      let word = candidateRawWord;
+
+      if (wordId && KNOWN_WORD_BY_ID[wordId]) {
         word = KNOWN_WORD_BY_ID[wordId];
-      } else if (!rawWord && KNOWN_WORD_BY_ID[wordId]) {
-        word = KNOWN_WORD_BY_ID[wordId];
+      } else if (canonCandidate && byCanonicalWord.has(canonCandidate)) {
+        const matched = byCanonicalWord.get(canonCandidate)!;
+        wordId = matched.word_id;
+        word = matched.word;
+      } else if (candidateRawWord && existingWords.length > 0) {
+        const resolved = resolveCanonicalWordId(wordId, candidateRawWord, existingWords, extraAllocated);
+        wordId = resolved.wordId;
+        word = resolved.word;
+      } else {
+        wordId = wordId || lastWordId || 'W000';
+        word = canonCandidate || lastWord || 'शब्द';
       }
+
+      if (wordId) lastWordId = wordId;
       if (word) lastWord = word;
 
       const sourceName = normalizeSourceName(rawSourceName, rawSourceUrl);
-      const entryId =
-        rawEntryId ||
-        `${sourceName === 'Amarakosha' ? 'AM' : 'WN'}-${rawSourceRef || rowNum}`;
+      const cleanMeaningEn = rawMeaningEn.replace(/\s+/g, ' ').trim();
+      const semanticKey = `${wordId}::${String(sourceName).toLowerCase()}::${
+        normalizeSenseSignature(cleanMeaningEn) || rawMeaningSa
+      }`;
+
+      if (seenSemanticKeys.has(semanticKey)) {
+        duplicateRows++;
+        continue;
+      }
+
+      const entryPrefix =
+        sourceName === 'Amarakosha'
+          ? 'AM'
+          : sourceName === 'Sanskrit WordNet'
+          ? 'WN'
+          : String(sourceName)
+              .replace(/[^a-zA-Z]/g, '')
+              .slice(0, 3)
+              .toUpperCase() || 'KS';
+      const entryId = rawEntryId || `${entryPrefix}-${rawSourceRef || rowNum}`;
 
       let uniqueId = `${wordId}-${entryId}-${rawSourceRef || rowNum}`;
       if (seenIds.has(uniqueId)) {
         uniqueId = `${uniqueId}-r${rowNum}`;
-        issues.push({
-          row: rowNum,
-          severity: 'warning',
-          field: 'entry_id',
-          message: `Duplicate entry identifier '${entryId}' for ${wordId}; assigned unique key '${uniqueId}'.`,
-        });
       }
-      seenIds.add(uniqueId);
 
-      previewMeanings.push({
+      const record: MeaningRecord = {
         id: uniqueId,
         word_id: wordId,
         word,
@@ -222,10 +407,28 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
         source_ref: rawSourceRef || '—',
         headword: rawHeadword || word,
         meaning_sa: rawMeaningSa,
-        meaning_en: rawMeaningEn.replace(/\s+/g, ' ').trim(),
+        meaning_en: cleanMeaningEn,
         example_sa: rawExampleSa,
         source_url: rawSourceUrl,
         verification_status: normalizeVerificationStatus(rawStatus || 'pending'),
+      };
+
+      if (existingMeanings.length > 0 && isDuplicateMeaningCandidate(record, existingMeanings)) {
+        duplicateRows++;
+        continue;
+      }
+
+      seenIds.add(uniqueId);
+      seenSemanticKeys.add(semanticKey);
+      previewMeanings.push(record);
+    }
+
+    if (duplicateRows > 0) {
+      issues.push({
+        row: 1,
+        severity: 'warning',
+        field: 'deduplication',
+        message: `Skipped ${duplicateRows} duplicate ${duplicateRows === 1 ? 'entry' : 'entries'} already present in the dataset or repeated within the same source.`,
       });
     }
 
@@ -234,18 +437,22 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
       totalRows: rows.length - 1,
       validRows: previewMeanings.length,
       skippedRows,
+      duplicateRows,
       issues,
       previewMeanings,
       previewMcqs: [],
     };
   }
 
-  // Detect MCQs sheet format (mcq_id, word_id, sentence_sa, option_a..d, correct_index...)
+  // 3. Detect MCQs sheet format
   if (headers.includes('sentence_sa') && (headers.includes('option_a') || headers.includes('options'))) {
     const idx = (name: string) => headers.indexOf(name);
     const previewMcqs: HydratedMcq[] = [];
     const seenMcqIds = new Set<string>();
+    const seenSentKeys = new Set<string>();
+    const seenSenseKeys = new Set<string>();
     let skippedRows = 0;
+    let duplicateRows = 0;
 
     for (let r = 1; r < rows.length; r++) {
       const cols = rows[r];
@@ -253,9 +460,17 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
       const get = (c: number) => (c >= 0 && c < cols.length ? cols[c].trim() : '');
 
       const mcqId = get(idx('mcq_id')) || `Q-IMP-${rowNum}`;
-      const wordId = get(idx('word_id')) || 'W001';
-      const word = get(idx('word')) || KNOWN_WORD_BY_ID[wordId] || 'शब्द';
-      const targetWord = get(idx('target_word')) || word;
+      const rawWordId = get(idx('word_id'));
+      const rawWord = get(idx('word'));
+      const resolved =
+        existingWords.length > 0 && rawWord
+          ? resolveCanonicalWordId(rawWordId, rawWord, existingWords, extraAllocated)
+          : {
+              wordId: rawWordId || 'W001',
+              word: rawWord || KNOWN_WORD_BY_ID[rawWordId] || 'शब्द',
+            };
+
+      const targetWord = get(idx('target_word')) || resolved.word;
       const sentenceSa = get(idx('sentence_sa'));
       const translationEn = get(idx('translation_en'));
       const optA = get(idx('option_a'));
@@ -277,31 +492,29 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
         continue;
       }
 
-      if (seenMcqIds.has(mcqId)) {
-        issues.push({
-          row: rowNum,
-          severity: 'warning',
-          field: 'mcq_id',
-          message: `Duplicate MCQ ID '${mcqId}' at row ${rowNum}.`,
-        });
-      }
-      seenMcqIds.add(mcqId);
-
       const parsedCorrect = Number.parseInt(rawCorrect, 10);
       const correctIndex = (
         Number.isNaN(parsedCorrect) || parsedCorrect < 0 || parsedCorrect > 3 ? 0 : parsedCorrect
       ) as 0 | 1 | 2 | 3;
 
       const options: [string, string, string, string] = [optA, optB, optC, optD];
+      const sentKey = `${resolved.wordId}::${normalizeSentenceSignature(sentenceSa)}`;
+      const senseKey = `${resolved.wordId}::${normalizeSenseSignature(options[correctIndex])}`;
+
+      if (seenSentKeys.has(sentKey) || seenSenseKeys.has(senseKey) || seenMcqIds.has(mcqId)) {
+        duplicateRows++;
+        continue;
+      }
+
       const whyCorrect =
         get(idx('why_correct')) ||
         `Contextual clues in the sentence select "${options[correctIndex]}" as the intended sense of ${targetWord}.`;
 
-      previewMcqs.push({
+      const candidate: HydratedMcq = {
         mcq_id: mcqId,
-        word_id: wordId,
-        word,
-        transliteration: get(idx('transliteration')) || wordId,
+        word_id: resolved.wordId,
+        word: resolved.word,
+        transliteration: get(idx('transliteration')) || devanagariToIast(resolved.word),
         sentence_id: get(idx('sentence_id')) || `S-IMP-${rowNum}`,
         target_word: targetWord,
         sentence_sa: sentenceSa,
@@ -333,6 +546,25 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
               (correctIndex === 3 ? whyCorrect : 'Does not fit the sentence context.'),
           ],
         },
+      };
+
+      if (existingMcqs.length > 0 && isDuplicateMcqCandidate(candidate, existingMcqs)) {
+        duplicateRows++;
+        continue;
+      }
+
+      seenMcqIds.add(mcqId);
+      seenSentKeys.add(sentKey);
+      seenSenseKeys.add(senseKey);
+      previewMcqs.push(candidate);
+    }
+
+    if (duplicateRows > 0) {
+      issues.push({
+        row: 1,
+        severity: 'warning',
+        field: 'deduplication',
+        message: `Prevented ${duplicateRows} duplicate quiz question(s) matching existing sentences or word senses across sources.`,
       });
     }
 
@@ -341,6 +573,7 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
       totalRows: rows.length - 1,
       validRows: previewMcqs.length,
       skippedRows,
+      duplicateRows,
       issues,
       previewMeanings: [],
       previewMcqs,
@@ -352,7 +585,7 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
     severity: 'error',
     field: 'headers',
     message:
-      'Unrecognized column headers. Expected either Word Entries columns (word_id, entry_id, meaning_en...) or MCQ columns (mcq_id, sentence_sa, option_a, option_b, option_c, option_d, correct_index).',
+      'Unrecognized column headers. Expected Word Entries columns (word/headword, meaning_en/meaning, source_name), MCQ columns (sentence_sa, option_a..d, correct_index), or WordNet linked TSV columns.',
   });
 
   return {
@@ -360,6 +593,7 @@ export function validateAndParseCsvImport(csvText: string): ImportValidationResu
     totalRows: rows.length - 1,
     validRows: 0,
     skippedRows: rows.length - 1,
+    duplicateRows: 0,
     issues,
     previewMeanings: [],
     previewMcqs: [],

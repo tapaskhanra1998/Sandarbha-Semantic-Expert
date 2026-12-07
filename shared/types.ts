@@ -1,6 +1,11 @@
 export type VerificationStatus = 'verified' | 'pending' | 'needs_revision';
 
-export type SourceName = 'Amarakosha' | 'Sanskrit WordNet' | 'Other';
+export type SourceName =
+  | 'Amarakosha'
+  | 'Sanskrit WordNet'
+  | 'Kosha'
+  | 'Other'
+  | (string & {});
 
 export type DifficultyLevel = 'Foundational' | 'Intermediate' | 'Advanced';
 
@@ -110,10 +115,11 @@ export interface ValidationIssue {
 }
 
 export interface ImportValidationResult {
-  sheetType: 'word_entries' | 'mcqs' | 'unknown';
+  sheetType: 'word_entries' | 'mcqs' | 'wordnet_linked' | 'unknown';
   totalRows: number;
   validRows: number;
   skippedRows: number;
+  duplicateRows?: number;
   issues: ValidationIssue[];
   previewMeanings: MeaningRecord[];
   previewMcqs: HydratedMcq[];

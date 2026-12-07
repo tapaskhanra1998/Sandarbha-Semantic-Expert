@@ -103,7 +103,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Please provide CSV/TSV text or upload a file.' });
       }
 
-      const validation = validateAndParseCsvImport(csvText);
+      const validation = validateAndParseCsvImport(csvText, getEditorialDataset());
       res.json(validation);
     } catch (err) {
       res.status(500).json({

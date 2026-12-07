@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react';
+import { useMemo, useState, type ChangeEvent } from 'react';
 import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
 import {
   AlertCircle,
@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   FileSpreadsheet,
+  Search,
   Upload,
 } from 'lucide-react';
 import { validateAndParseCsvImport } from '../../shared/csvParser.js';
@@ -38,6 +39,8 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
   const { user } = useAuth();
   const [activeSheet, setActiveSheet] = useState<SheetTab>('Review');
   const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('all');
+  const [sheetSearch, setSheetSearch] = useState('');
+  const [rowLimit, setRowLimit] = useState(40);
   const [sheetUrl, setSheetUrl] = useState('');
   const [csvText, setCsvText] = useState('');
   const [validation, setValidation] = useState<ImportValidationResult | null>(null);
@@ -76,10 +79,13 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     setStatusMessage(null);
     try {
       if (csvText.trim() && !sheetUrl.trim()) {
-        const localValidation = validateAndParseCsvImport(csvText);
+        const localValidation = validateAndParseCsvImport(csvText, dataset);
         setValidation(localValidation);
+        const dupInfo = localValidation.duplicateRows
+          ? `, ${localValidation.duplicateRows} duplicates skipped`
+          : '';
         setStatusMessage(
-          `Validated ${localValidation.validRows} valid rows (${localValidation.skippedRows} skipped, ${localValidation.issues.length} notices).`
+          `Validated ${localValidation.validRows} unique new entries (${localValidation.skippedRows} skipped${dupInfo}, ${localValidation.issues.length} notices).`
         );
         return;
       }
@@ -103,7 +109,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
           );
         }
       } else if (csvText.trim()) {
-        const localValidation = validateAndParseCsvImport(csvText);
+        const localValidation = validateAndParseCsvImport(csvText, dataset);
         setValidation(localValidation);
         setStatusMessage(
           `Validated ${localValidation.validRows} valid rows (${localValidation.skippedRows} skipped, ${localValidation.issues.length} notices).`
@@ -115,7 +121,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
       }
     } catch (err) {
       if (csvText.trim()) {
-        const localValidation = validateAndParseCsvImport(csvText);
+        const localValidation = validateAndParseCsvImport(csvText, dataset);
         setValidation(localValidation);
         setStatusMessage(
           `Validated ${localValidation.validRows} valid rows (${localValidation.skippedRows} skipped, ${localValidation.issues.length} notices).`
@@ -282,9 +288,61 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     URL.revokeObjectURL(url);
   };
 
-  const filteredMcqs = dataset.hydratedMcqs.filter((q) =>
-    reviewFilter === 'all' ? true : q.verification_status === reviewFilter
-  );
+  const searchLower = sheetSearch.trim().toLowerCase();
+
+  const filteredMcqs = useMemo(() => {
+    return dataset.hydratedMcqs.filter((q) => {
+      if (reviewFilter !== 'all' && q.verification_status !== reviewFilter) return false;
+      if (!searchLower) return true;
+      return (
+        q.mcq_id.toLowerCase().includes(searchLower) ||
+        q.word.includes(searchLower) ||
+        q.sentence_sa.includes(searchLower) ||
+        String(q.source_name).toLowerCase().includes(searchLower)
+      );
+    });
+  }, [dataset.hydratedMcqs, reviewFilter, searchLower]);
+
+  const filteredWords = useMemo(() => {
+    if (!searchLower) return dataset.words;
+    return dataset.words.filter(
+      (w) =>
+        w.word.includes(searchLower) ||
+        w.transliteration.toLowerCase().includes(searchLower) ||
+        w.word_id.toLowerCase().includes(searchLower)
+    );
+  }, [dataset.words, searchLower]);
+
+  const filteredMeanings = useMemo(() => {
+    if (!searchLower) return dataset.meanings;
+    return dataset.meanings.filter(
+      (m) =>
+        m.word.includes(searchLower) ||
+        m.headword.includes(searchLower) ||
+        m.meaning_en.toLowerCase().includes(searchLower) ||
+        String(m.source_name).toLowerCase().includes(searchLower)
+    );
+  }, [dataset.meanings, searchLower]);
+
+  const filteredSentences = useMemo(() => {
+    if (!searchLower) return dataset.sentences;
+    return dataset.sentences.filter(
+      (s) =>
+        s.sentence_sa.includes(searchLower) ||
+        s.target_word.includes(searchLower) ||
+        s.word_id.toLowerCase().includes(searchLower)
+    );
+  }, [dataset.sentences, searchLower]);
+
+  const filteredExplanations = useMemo(() => {
+    if (!searchLower) return dataset.explanations;
+    return dataset.explanations.filter(
+      (e) =>
+        e.mcq_id.toLowerCase().includes(searchLower) ||
+        e.context_clue_sa.includes(searchLower) ||
+        e.why_correct.toLowerCase().includes(searchLower)
+    );
+  }, [dataset.explanations, searchLower]);
 
   return (
     <div className="space-y-8">
@@ -455,6 +513,11 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
               </span>
               <span className="font-mono-tabular">Valid: {validation.validRows}</span>
               <span className="font-mono-tabular">Skipped: {validation.skippedRows}</span>
+              {typeof validation.duplicateRows === 'number' && validation.duplicateRows > 0 && (
+                <span className="font-mono-tabular text-amber-700">
+                  Duplicates Blocked: {validation.duplicateRows}
+                </span>
+              )}
               <span className="font-mono-tabular">Notices: {validation.issues.length}</span>
             </div>
 
@@ -534,7 +597,10 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 <button
                   key={tab}
                   type="button"
-                  onClick={() => setActiveSheet(tab)}
+                  onClick={() => {
+                    setActiveSheet(tab);
+                    setRowLimit(40);
+                  }}
                   className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeSheet === tab
                       ? 'bg-white text-slate-900 shadow-sm'
@@ -547,28 +613,45 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
             )}
           </div>
 
-          {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
-            <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-              {(['all', 'pending', 'verified', 'needs_revision'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setReviewFilter(st)}
-                  className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                    reviewFilter === st
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {st === 'all'
-                    ? 'All'
-                    : st === 'needs_revision'
-                    ? 'Needs Revision'
-                    : st.charAt(0).toUpperCase() + st.slice(1)}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-52">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={sheetSearch}
+                onChange={(e) => {
+                  setSheetSearch(e.target.value);
+                  setRowLimit(40);
+                }}
+                placeholder="Filter rows…"
+                aria-label="Filter sheet rows"
+                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+              />
             </div>
-          )}
+
+            {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
+              <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                {(['all', 'pending', 'verified', 'needs_revision'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setReviewFilter(st)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                      reviewFilter === st
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st === 'all'
+                      ? 'All'
+                      : st === 'needs_revision'
+                      ? 'Needs Revision'
+                      : st.charAt(0).toUpperCase() + st.slice(1)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Sheet Tables */}
@@ -586,7 +669,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredMcqs.map((q) => (
+                {filteredMcqs.slice(0, rowLimit).map((q) => (
                   <tr key={q.mcq_id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-mono-tabular font-medium text-slate-700">
                       {q.mcq_id}
@@ -661,7 +744,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {dataset.words.map((w) => (
+                {filteredWords.slice(0, rowLimit).map((w) => (
                   <tr key={w.word_id}>
                     <td className="px-4 py-3 font-mono-tabular">{w.word_id}</td>
                     <td className="px-4 py-3 font-sa text-base font-semibold">{w.word}</td>
@@ -686,7 +769,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {dataset.meanings.map((m) => (
+                {filteredMeanings.slice(0, rowLimit).map((m) => (
                   <tr key={m.id}>
                     <td className="px-4 py-3 font-mono-tabular">
                       {m.word_id} · {m.entry_id}
@@ -714,7 +797,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {dataset.sentences.map((s) => (
+                {filteredSentences.slice(0, rowLimit).map((s) => (
                   <tr key={s.sentence_id}>
                     <td className="px-4 py-3 font-mono-tabular">{s.sentence_id}</td>
                     <td className="px-4 py-3 font-mono-tabular">{s.word_id}</td>
@@ -737,7 +820,7 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {dataset.explanations.map((e) => (
+                {filteredExplanations.slice(0, rowLimit).map((e) => (
                   <tr key={e.explanation_id}>
                     <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
                       {e.explanation_id} · {e.mcq_id}
@@ -751,6 +834,26 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
             </table>
           )}
         </div>
+
+        {(activeSheet === 'Review' || activeSheet === 'MCQs'
+          ? filteredMcqs.length > rowLimit
+          : activeSheet === 'Words'
+          ? filteredWords.length > rowLimit
+          : activeSheet === 'Meanings'
+          ? filteredMeanings.length > rowLimit
+          : activeSheet === 'Sentences'
+          ? filteredSentences.length > rowLimit
+          : filteredExplanations.length > rowLimit) && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setRowLimit((prev) => prev + 40)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+            >
+              Load next 40 rows
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

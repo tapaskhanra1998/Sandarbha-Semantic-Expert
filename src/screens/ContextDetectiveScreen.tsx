@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import { CheckCircle2, Eye, EyeOff, RotateCcw, Search } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
 import type { QuizSessionConfig } from '../types/app.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
@@ -30,8 +30,27 @@ export function ContextDetectiveScreen({
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
   const [showClueHint, setShowClueHint] = useState(false);
+  const [wordFilterSearch, setWordFilterSearch] = useState('');
 
   const difficultWordIds = useMemo(() => getDifficultWordIds(attempts), [attempts]);
+
+  const quizWords = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const q of verifiedMcqs) {
+      counts.set(q.word_id, (counts.get(q.word_id) ?? 0) + 1);
+    }
+    const q = wordFilterSearch.trim().toLowerCase();
+    const list = words.filter((w) => {
+      if (!counts.has(w.word_id)) return false;
+      if (!q) return true;
+      return (
+        w.word.includes(q) ||
+        w.transliteration.toLowerCase().includes(q) ||
+        w.word_id.toLowerCase().includes(q)
+      );
+    });
+    return { list: list.slice(0, 120), counts };
+  }, [words, verifiedMcqs, wordFilterSearch]);
 
   const deck = useMemo(
     () => buildQuizDeck(verifiedMcqs, sessionConfig, attempts),
@@ -120,26 +139,40 @@ export function ContextDetectiveScreen({
             </button>
           </div>
 
-          <select
-            aria-label="Filter quiz by Sanskrit word"
-            value={sessionConfig.mode === 'word' ? sessionConfig.wordId ?? '' : ''}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (!val) {
-                handleSwitchMode({ mode: 'demo10' });
-              } else {
-                handleSwitchMode({ mode: 'word', wordId: val });
-              }
-            }}
-            className="min-h-[42px] w-full sm:w-auto rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#1E40AF] focus:outline-none"
-          >
-            <option value="">Filter by Word…</option>
-            {words.map((w) => (
-              <option key={w.word_id} value={w.word_id}>
-                {w.word} ({w.transliteration})
-              </option>
-            ))}
-          </select>
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            <div className="relative w-full sm:w-40">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={wordFilterSearch}
+                onChange={(e) => setWordFilterSearch(e.target.value)}
+                placeholder="Search word…"
+                aria-label="Filter quiz word dropdown"
+                className="min-h-[42px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+              />
+            </div>
+
+            <select
+              aria-label="Filter quiz by Sanskrit word"
+              value={sessionConfig.mode === 'word' ? sessionConfig.wordId ?? '' : ''}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (!val) {
+                  handleSwitchMode({ mode: 'demo10' });
+                } else {
+                  handleSwitchMode({ mode: 'word', wordId: val });
+                }
+              }}
+              className="min-h-[42px] w-full sm:w-48 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#1E40AF] focus:outline-none"
+            >
+              <option value="">Filter by Word ({quizWords.counts.size})…</option>
+              {quizWords.list.map((w) => (
+                <option key={w.word_id} value={w.word_id}>
+                  {w.word} ({w.transliteration}) · {quizWords.counts.get(w.word_id)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 

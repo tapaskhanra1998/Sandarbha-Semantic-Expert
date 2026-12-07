@@ -1,5 +1,13 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, HelpCircle, LogIn, Trash2, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  HelpCircle,
+  LogIn,
+  Search,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
 import { useAuth } from '../contexts/AuthContext.js';
 
@@ -23,6 +31,9 @@ export function LearningProgressScreen({
   onResetProgress,
 }: LearningProgressScreenProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [wordSearch, setWordSearch] = useState('');
+  const [wordLimit, setWordLimit] = useState(30);
+  const [attemptLimit, setAttemptLimit] = useState(25);
   const { user, signingIn, signInWithGoogle } = useAuth();
 
   const mcqMap = useMemo(
@@ -36,23 +47,59 @@ export function LearningProgressScreen({
   const accuracy = totalAttempts > 0 ? Math.round((correctCount / totalAttempts) * 100) : 0;
 
   const perWordStats = useMemo(() => {
-    return words.map((w) => {
-      const wordAttempts = attempts.filter((a) => a.word_id === w.word_id);
-      const total = wordAttempts.length;
-      const correct = wordAttempts.filter((a) => a.is_correct).length;
-      const pct = total > 0 ? Math.round((correct / total) * 100) : null;
-      const availableMcqs = verifiedMcqs.filter((q) => q.word_id === w.word_id).length;
-      return {
-        word: w,
-        total,
-        correct,
-        pct,
-        availableMcqs,
-      };
-    });
+    const attemptStats = new Map<string, { total: number; correct: number }>();
+    for (const a of attempts) {
+      const cur = attemptStats.get(a.word_id) ?? { total: 0, correct: 0 };
+      cur.total += 1;
+      if (a.is_correct) cur.correct += 1;
+      attemptStats.set(a.word_id, cur);
+    }
+
+    const mcqCounts = new Map<string, number>();
+    for (const q of verifiedMcqs) {
+      mcqCounts.set(q.word_id, (mcqCounts.get(q.word_id) ?? 0) + 1);
+    }
+
+    const rows = words
+      .map((w) => {
+        const s = attemptStats.get(w.word_id) ?? { total: 0, correct: 0 };
+        const pct = s.total > 0 ? Math.round((s.correct / s.total) * 100) : null;
+        const availableMcqs = mcqCounts.get(w.word_id) ?? 0;
+        return {
+          word: w,
+          total: s.total,
+          correct: s.correct,
+          pct,
+          availableMcqs,
+        };
+      })
+      .filter((r) => r.total > 0 || r.availableMcqs > 0);
+
+    // Show words with learner attempts first
+    rows.sort((a, b) => b.total - a.total);
+    return rows;
   }, [words, attempts, verifiedMcqs]);
 
-  const difficultWords = perWordStats.filter((s) => s.pct !== null && s.pct < 70);
+  const difficultWords = useMemo(
+    () => perWordStats.filter((s) => s.pct !== null && s.pct < 70),
+    [perWordStats]
+  );
+
+  const filteredWordStats = useMemo(() => {
+    const q = wordSearch.trim().toLowerCase();
+    if (!q) return perWordStats;
+    return perWordStats.filter(
+      (r) =>
+        r.word.word.includes(q) ||
+        r.word.transliteration.toLowerCase().includes(q) ||
+        r.word.word_id.toLowerCase().includes(q)
+    );
+  }, [perWordStats, wordSearch]);
+
+  const visibleWordStats = useMemo(
+    () => filteredWordStats.slice(0, wordLimit),
+    [filteredWordStats, wordLimit]
+  );
 
   return (
     <div className="space-y-8">
@@ -172,13 +219,29 @@ export function LearningProgressScreen({
 
       {/* Per-Word Breakdown */}
       <section className="space-y-3">
-        <h2 className="font-display text-lg font-semibold text-slate-900">
-          Accuracy by Sanskrit Word
-        </h2>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="font-display text-lg font-semibold text-slate-900">
+            Accuracy by Sanskrit Word ({filteredWordStats.length.toLocaleString()})
+          </h2>
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={wordSearch}
+              onChange={(e) => {
+                setWordSearch(e.target.value);
+                setWordLimit(30);
+              }}
+              placeholder="Filter headword…"
+              aria-label="Filter word accuracy list"
+              className="min-h-[40px] w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+            />
+          </div>
+        </div>
 
         {/* Mobile Stacked Word Cards */}
         <div className="sm:hidden divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
-          {perWordStats.map((row) => (
+          {visibleWordStats.map((row) => (
             <div
               key={`mob-stat-${row.word.word_id}`}
               className="flex items-center justify-between gap-3 p-4"
@@ -220,7 +283,7 @@ export function LearningProgressScreen({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {perWordStats.map((row) => (
+              {visibleWordStats.map((row) => (
                 <tr key={row.word.word_id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
                     <span className="font-sa font-semibold text-slate-900 mr-2">
@@ -266,6 +329,18 @@ export function LearningProgressScreen({
             </tbody>
           </table>
         </div>
+
+        {filteredWordStats.length > wordLimit && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setWordLimit((prev) => prev + 30)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+            >
+              Show 30 more words ({(filteredWordStats.length - wordLimit).toLocaleString()} remaining)
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Previous Attempts Log */}
@@ -279,67 +354,80 @@ export function LearningProgressScreen({
             your learning history.
           </div>
         ) : (
-          <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
-            {attempts.map((att) => {
-              const mcq = mcqMap.get(att.mcq_id);
-              return (
-                <div
-                  key={att.attempt_id}
-                  className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
-                      <span
-                        className={`inline-flex items-center gap-1 font-medium ${
-                          att.is_correct ? 'text-emerald-700' : 'text-red-700'
-                        }`}
-                      >
-                        {att.is_correct ? (
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5" />
-                        )}
-                        {att.is_correct ? 'Correct' : 'Incorrect'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono-tabular">{att.mcq_id}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{new Date(att.timestamp).toLocaleString()}</span>
-                    </div>
-                    {mcq ? (
-                      <>
-                        <p className="font-sa text-base text-slate-900">{mcq.sentence_sa}</p>
-                        <p className="text-xs text-slate-600">
-                          Selected: <span className="font-medium">{mcq.options[att.selected_index]}</span>
-                          {!att.is_correct && (
-                            <>
-                              {' '}
-                              · Correct:{' '}
-                              <span className="font-medium text-emerald-700">
-                                {mcq.options[att.correct_index]}
-                              </span>
-                            </>
+          <>
+            <div className="divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+              {attempts.slice(0, attemptLimit).map((att) => {
+                const mcq = mcqMap.get(att.mcq_id);
+                return (
+                  <div
+                    key={att.attempt_id}
+                    className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span
+                          className={`inline-flex items-center gap-1 font-medium ${
+                            att.is_correct ? 'text-emerald-700' : 'text-red-700'
+                          }`}
+                        >
+                          {att.is_correct ? (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5" />
                           )}
-                        </p>
-                      </>
-                    ) : (
-                      <p className="text-xs text-slate-600">Question {att.mcq_id}</p>
+                          {att.is_correct ? 'Correct' : 'Incorrect'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-tabular">{att.mcq_id}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{new Date(att.timestamp).toLocaleString()}</span>
+                      </div>
+                      {mcq ? (
+                        <>
+                          <p className="font-sa text-base text-slate-900">{mcq.sentence_sa}</p>
+                          <p className="text-xs text-slate-600">
+                            Selected: <span className="font-medium">{mcq.options[att.selected_index]}</span>
+                            {!att.is_correct && (
+                              <>
+                                {' '}
+                                · Correct:{' '}
+                                <span className="font-medium text-emerald-700">
+                                  {mcq.options[att.correct_index]}
+                                </span>
+                              </>
+                            )}
+                          </p>
+                        </>
+                      ) : (
+                        <p className="text-xs text-slate-600">Question {att.mcq_id}</p>
+                      )}
+                    </div>
+
+                    {mcq && (
+                      <button
+                        type="button"
+                        onClick={() => onInspectExplanation(mcq, att.selected_index)}
+                        className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        View Explanation
+                      </button>
                     )}
                   </div>
-
-                  {mcq && (
-                    <button
-                      type="button"
-                      onClick={() => onInspectExplanation(mcq, att.selected_index)}
-                      className="rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      View Explanation
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+            {attempts.length > attemptLimit && (
+              <div className="text-center">
+                <button
+                  type="button"
+                  onClick={() => setAttemptLimit((prev) => prev + 25)}
+                  className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+                >
+                  Show 25 older attempts
+                </button>
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

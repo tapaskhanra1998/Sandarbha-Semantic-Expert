@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle, Compass } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle, Compass, Search } from 'lucide-react';
 import type { HydratedMcq, WordRecord } from '../../shared/types.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
 
@@ -21,7 +21,33 @@ export function LearnByContextScreen({
   onExploreWord,
 }: LearnByContextScreenProps) {
   const [clueVisible, setClueVisible] = useState(true);
+  const [wordSearch, setWordSearch] = useState('');
   const [indexByWord, setIndexByWord] = useState<Record<string, number>>({});
+
+  const mcqWordsSet = useMemo(
+    () => new Set(verifiedMcqs.map((q) => q.word_id)),
+    [verifiedMcqs]
+  );
+
+  const visibleWordChips = useMemo(() => {
+    const q = wordSearch.trim().toLowerCase();
+    const withMcqs = words.filter((w) => mcqWordsSet.has(w.word_id));
+    const pool = q
+      ? withMcqs.filter(
+          (w) =>
+            w.word.includes(q) ||
+            w.transliteration.toLowerCase().includes(q) ||
+            w.word_id.toLowerCase().includes(q)
+        )
+      : withMcqs;
+
+    const sliced = pool.slice(0, 24);
+    const activeObj = words.find((w) => w.word_id === selectedWordId);
+    if (activeObj && !sliced.some((w) => w.word_id === selectedWordId)) {
+      return [activeObj, ...sliced.slice(0, 23)];
+    }
+    return sliced;
+  }, [words, mcqWordsSet, wordSearch, selectedWordId]);
 
   const wordExamples = useMemo(() => {
     const filtered = verifiedMcqs.filter((q) => q.word_id === selectedWordId);
@@ -82,26 +108,39 @@ export function LearnByContextScreen({
         </div>
       </div>
 
-      {/* Word Selector Strip */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {words.map((w) => {
-          const isSelected = w.word_id === selectedWordId;
-          return (
-            <button
-              key={w.word_id}
-              type="button"
-              onClick={() => onSelectWord(w.word_id)}
-              className={`min-h-[44px] rounded-lg border px-3.5 py-2 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isSelected
-                  ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-semibold'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <span className="font-sa">{w.word}</span>{' '}
-              <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
-            </button>
-          );
-        })}
+      {/* Searchable Word Selector Strip */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative w-full sm:w-56 shrink-0">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={wordSearch}
+            onChange={(e) => setWordSearch(e.target.value)}
+            placeholder="Find word (पत्र, bala...)"
+            aria-label="Search words with context examples"
+            className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+          />
+        </div>
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 flex-1">
+          {visibleWordChips.map((w) => {
+            const isSelected = w.word_id === selectedWordId;
+            return (
+              <button
+                key={w.word_id}
+                type="button"
+                onClick={() => onSelectWord(w.word_id)}
+                className={`min-h-[44px] rounded-lg border px-3.5 py-2 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isSelected
+                    ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] font-semibold'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <span className="font-sa">{w.word}</span>{' '}
+                <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Two-Zone Educational Layout */}

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -55,6 +55,24 @@ export function HomeScreen({
   const difficultWordCount = Array.from(wordStats.values()).filter(
     (s) => s.total > 0 && s.correct / s.total < 0.7
   ).length;
+
+  const mcqCountByWord = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const q of verifiedMcqs) {
+      map.set(q.word_id, (map.get(q.word_id) ?? 0) + 1);
+    }
+    return map;
+  }, [verifiedMcqs]);
+
+  const meaningCountByWord = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of meanings) {
+      map.set(m.word_id, (map.get(m.word_id) ?? 0) + 1);
+    }
+    return map;
+  }, [meanings]);
+
+  const featuredWords = useMemo(() => words.slice(0, 21), [words]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -402,9 +420,9 @@ export function HomeScreen({
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7">
-          {words.map((w) => {
-            const qCount = verifiedMcqs.filter((q) => q.word_id === w.word_id).length;
-            const mCount = meanings.filter((m) => m.word_id === w.word_id).length;
+          {featuredWords.map((w) => {
+            const qCount = mcqCountByWord.get(w.word_id) ?? 0;
+            const mCount = meaningCountByWord.get(w.word_id) ?? 0;
             return (
               <button
                 key={w.word_id}
@@ -416,7 +434,7 @@ export function HomeScreen({
                   <span className="font-sa text-lg font-semibold text-slate-900">{w.word}</span>
                   <span className="font-mono-tabular text-[11px] text-slate-400">{w.word_id}</span>
                 </div>
-                <p className="text-xs text-slate-500">{w.transliteration}</p>
+                <p className="text-xs text-slate-500 truncate">{w.transliteration}</p>
                 <p className="mt-2 font-mono-tabular text-[11px] text-slate-600">
                   {mCount} senses · {qCount} MCQs
                 </p>
