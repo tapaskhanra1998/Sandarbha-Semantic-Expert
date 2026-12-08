@@ -3,14 +3,25 @@ import {
   isGeminiTtsConfigured,
   synthesizeIndicSanskritSpeech,
 } from '../server/lib/geminiTts.js';
+import {
+  getConfiguredHuggingFaceTtsModel,
+  isHuggingFaceTtsConfigured,
+  synthesizeHuggingFaceSanskritSpeech,
+} from '../server/lib/huggingfaceTts.js';
 import type { VercelRequestLike, VercelResponseLike } from '../server/lib/vercelTypes.js';
 
 export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
   if (req.method === 'GET') {
+    const geminiConfigured = isGeminiTtsConfigured();
+    const huggingfaceConfigured = isHuggingFaceTtsConfigured();
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({
-      configured: isGeminiTtsConfigured(),
+      configured: geminiConfigured || huggingfaceConfigured,
+      geminiConfigured,
+      huggingfaceConfigured,
       model: GEMINI_TTS_MODEL,
+      hfModel: getConfiguredHuggingFaceTtsModel(),
+      vagdhenuModel: 'gnumanth/sanskrit-tts-wasm',
     });
     return;
   }
@@ -21,12 +32,19 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const body = req.body ?? {};
-  const result = await synthesizeIndicSanskritSpeech({
+  const input = {
     text: typeof body.text === 'string' ? body.text : '',
     transliteration: typeof body.transliteration === 'string' ? body.transliteration : undefined,
     slow: Boolean(body.slow),
     voice: typeof body.voice === 'string' ? body.voice : undefined,
-  });
+  };
+  const requestedProvider = typeof body.provider === 'string' ? body.provider : 'auto';
+
+  const result =
+    requestedProvider === 'huggingface' ||
+    (requestedProvider === 'auto' && !isGeminiTtsConfigured() && isHuggingFaceTtsConfigured())
+      ? await synthesizeHuggingFaceSanskritSpeech(input)
+      : await synthesizeIndicSanskritSpeech(input);
 
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });

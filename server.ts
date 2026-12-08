@@ -21,6 +21,11 @@ import {
   isGeminiTtsConfigured,
   synthesizeIndicSanskritSpeech,
 } from './server/lib/geminiTts.js';
+import {
+  getConfiguredHuggingFaceTtsModel,
+  isHuggingFaceTtsConfigured,
+  synthesizeHuggingFaceSanskritSpeech,
+} from './server/lib/huggingfaceTts.js';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
@@ -42,21 +47,34 @@ async function startServer() {
   });
 
   app.get('/api/tts', (_req: Request, res: Response) => {
+    const geminiConfigured = isGeminiTtsConfigured();
+    const huggingfaceConfigured = isHuggingFaceTtsConfigured();
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      configured: isGeminiTtsConfigured(),
+      configured: geminiConfigured || huggingfaceConfigured,
+      geminiConfigured,
+      huggingfaceConfigured,
       model: GEMINI_TTS_MODEL,
+      hfModel: getConfiguredHuggingFaceTtsModel(),
+      vagdhenuModel: 'gnumanth/sanskrit-tts-wasm',
     });
   });
 
   app.post('/api/tts', async (req: Request, res: Response) => {
-    const result = await synthesizeIndicSanskritSpeech({
+    const input = {
       text: typeof req.body?.text === 'string' ? req.body.text : '',
       transliteration:
         typeof req.body?.transliteration === 'string' ? req.body.transliteration : undefined,
       slow: Boolean(req.body?.slow),
       voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined,
-    });
+    };
+    const requestedProvider = typeof req.body?.provider === 'string' ? req.body.provider : 'auto';
+
+    const result =
+      requestedProvider === 'huggingface' ||
+      (requestedProvider === 'auto' && !isGeminiTtsConfigured() && isHuggingFaceTtsConfigured())
+        ? await synthesizeHuggingFaceSanskritSpeech(input)
+        : await synthesizeIndicSanskritSpeech(input);
 
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });

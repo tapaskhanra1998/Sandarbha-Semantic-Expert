@@ -1,7 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import { devanagariToIndicPhonetic } from '../../shared/sanskrit.js';
+import {
+  hasCachedVagdhenuModels,
+  vagdhenuEngine,
+  type VagdhenuProgress,
+} from './vagdhenuTts.js';
 
-export type TtsEnginePreference = 'auto' | 'gemini' | 'browser';
+export type TtsEnginePreference = 'auto' | 'vagdhenu' | 'huggingface-api' | 'gemini' | 'browser';
 export type SpeechSpeed = 'normal' | 'slow';
 export type GeminiVoiceName = 'Kore' | 'Charon' | 'Puck' | 'Fenrir' | 'Zephyr';
 
@@ -14,6 +19,12 @@ export interface SpeechEngineState {
   speed: SpeechSpeed;
   geminiVoice: GeminiVoiceName;
   serverTtsConfigured: boolean | null;
+  geminiConfigured: boolean | null;
+  huggingfaceApiConfigured: boolean | null;
+  hfApiModel: string | null;
+  vagdhenuCached: boolean | null;
+  vagdhenuBackend: 'wasm' | 'webgpu' | null;
+  vagdhenuProgress: VagdhenuProgress | null;
   browserSpeechSupported: boolean;
   browserVoiceName: string | null;
   browserVoiceLang: string | null;
@@ -33,7 +44,15 @@ const SILENT_WAV_DATA_URI =
 function readStoredEngine(): TtsEnginePreference {
   try {
     const val = localStorage.getItem(STORAGE_ENGINE_KEY);
-    if (val === 'auto' || val === 'gemini' || val === 'browser') return val;
+    if (
+      val === 'auto' ||
+      val === 'vagdhenu' ||
+      val === 'huggingface-api' ||
+      val === 'gemini' ||
+      val === 'browser'
+    ) {
+      return val;
+    }
   } catch {
     // ignore
   }
@@ -78,9 +97,11 @@ let sharedAudioEl: HTMLAudioElement | null = null;
 let mobileAudioUnlocked = false;
 let currentSpeechReq: { key: string; text: string; transliteration?: string } | null = null;
 let serverProbeStarted = false;
+let vagdhenuCacheProbeStarted = false;
 let voicesInitStarted = false;
 let pendingSpeakTimer: number | null = null;
 let playbackNonce = 0;
+let currentAbortController: AbortController | null = null;
 
 let state: SpeechEngineState = {
   activeKey: null,
@@ -91,6 +112,12 @@ let state: SpeechEngineState = {
   speed: typeof window !== 'undefined' ? readStoredSpeed() : 'normal',
   geminiVoice: typeof window !== 'undefined' ? readStoredVoice() : 'Kore',
   serverTtsConfigured: null,
+  geminiConfigured: null,
+  huggingfaceApiConfigured: null,
+  hfApiModel: null,
+  vagdhenuCached: null,
+  vagdhenuBackend: null,
+  vagdhenuProgress: null,
   browserSpeechSupported:
     typeof window !== 'undefined' &&
     'speechSynthesis' in window &&
@@ -135,7 +162,7 @@ function getOrCreateSharedAudio(): HTMLAudioElement | null {
 
 /**
  * Unlocks HTMLAudioElement synchronously inside a user tap/click gesture so mobile
- * Safari & Chrome permit audio playback even after an async /api/tts fetch.
+ * Safari & Chrome permit audio playback even after an async synthesis/fetch.
  */
 function primeMobileAudioGesture() {
   const audio = getOrCreateSharedAudio();
@@ -146,8 +173,10 @@ function primeMobileAudioGesture() {
     const p = audio.play();
     if (p && typeof p.then === 'function') {
       p.then(() => {
-        audio.pause();
-        audio.currentTime = 0;
+        if (audio.src === SILENT_WAV_DATA_URI) {
+          audio.pause();
+          audio.currentTime = 0;
+        }
         audio.muted = false;
         mobileAudioUnlocked = true;
       }).catch(() => {
@@ -173,9 +202,8 @@ function isTrueSanskritVoice(voice: SpeechSynthesisVoice): boolean {
 /**
  * Ranks available browser voices for Sanskrit pronunciation:
  * 1. Genuine Sanskrit (`sa-IN` / `sa`) receives raw Devanagari.
- * 2. Otherwise prioritize Indian English (`en-IN` — Rishi, Neerja, Prabhat, Google India)
- *    with Classical Sanskrit phonetic spelling so Hindi (`hi-IN`) voices are NEVER given
- *    raw Devanagari (preventing Hindi schwa deletion and `ज्ञ` -> `gya` mispronunciation).
+ * 2. Otherwise prioritize Indian English (`en-IN`) with Classical Sanskrit phonetic
+ *    spelling so Hindi (`hi-IN`) voices are never given raw Devanagari.
  */
 function scoreSanskritFallbackVoice(voice: SpeechSynthesisVoice): number {
   const lang = (voice.lang || '').toLowerCase();
@@ -191,7 +219,6 @@ function scoreSanskritFallbackVoice(voice: SpeechSynthesisVoice): number {
   } else if (lang.startsWith('en')) {
     score = 420;
   } else if (lang === 'hi-in' || lang === 'hi' || lang.endsWith('-in')) {
-    // Kept below en-IN because passing Devanagari to Hindi triggers schwa deletion
     score = 220;
   }
 
@@ -241,6 +268,13 @@ export function initSpeechSupport() {
     window.speechSynthesis.addEventListener('voiceschanged', refreshBrowserVoiceMetadata);
   }
 
+  if (!vagdhenuCacheProbeStarted) {
+    vagdhenuCacheProbeStarted = true;
+    hasCachedVagdhenuModels()
+      .then((cached) => updateState({ vagdhenuCached: cached }))
+      .catch(() => updateState({ vagdhenuCached: false }));
+  }
+
   if (!serverProbeStarted) {
     serverProbeStarted = true;
     fetch('/api/tts')
@@ -248,17 +282,35 @@ export function initSpeechSupport() {
         if (!resp.ok) return null;
         const ct = resp.headers.get('content-type') || '';
         if (!ct.includes('application/json')) return null;
-        return (await resp.json()) as { configured?: boolean };
+        return (await resp.json()) as {
+          configured?: boolean;
+          geminiConfigured?: boolean;
+          huggingfaceConfigured?: boolean;
+          hfModel?: string;
+        };
       })
       .then((data) => {
-        if (data && typeof data.configured === 'boolean') {
-          updateState({ serverTtsConfigured: data.configured });
+        if (data) {
+          updateState({
+            serverTtsConfigured: Boolean(data.configured),
+            geminiConfigured: Boolean(data.geminiConfigured),
+            huggingfaceApiConfigured: Boolean(data.huggingfaceConfigured),
+            hfApiModel: typeof data.hfModel === 'string' ? data.hfModel : null,
+          });
         } else {
-          updateState({ serverTtsConfigured: false });
+          updateState({
+            serverTtsConfigured: false,
+            geminiConfigured: false,
+            huggingfaceApiConfigured: false,
+          });
         }
       })
       .catch(() => {
-        updateState({ serverTtsConfigured: false });
+        updateState({
+          serverTtsConfigured: false,
+          geminiConfigured: false,
+          huggingfaceApiConfigured: false,
+        });
       });
   }
 }
@@ -270,6 +322,18 @@ export function setTtsEnginePreference(pref: TtsEnginePreference) {
     // ignore
   }
   updateState({ enginePreference: pref, error: null });
+}
+
+export function switchToInstantDeviceVoiceAndReplay() {
+  const req = currentSpeechReq;
+  const wasLoading = state.phase === 'loading';
+  setTtsEnginePreference('browser');
+  if (wasLoading && req) {
+    cancelInternalPlayback(false);
+    speakViaBrowserSanskritVoice(req.key, req.text);
+  } else {
+    cancelInternalPlayback(true);
+  }
 }
 
 export function setSpeechSpeed(speed: SpeechSpeed) {
@@ -299,6 +363,10 @@ export function clearSpeechError() {
 
 function cancelInternalPlayback(clearActiveKey = true) {
   playbackNonce += 1;
+  if (currentAbortController) {
+    currentAbortController.abort();
+    currentAbortController = null;
+  }
   if (pendingSpeakTimer !== null && typeof window !== 'undefined') {
     window.clearTimeout(pendingSpeakTimer);
     pendingSpeakTimer = null;
@@ -316,13 +384,19 @@ function cancelInternalPlayback(clearActiveKey = true) {
   }
 
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    if (window.speechSynthesis.speaking || window.speechSynthesis.pending || window.speechSynthesis.paused) {
+    if (
+      window.speechSynthesis.speaking ||
+      window.speechSynthesis.pending ||
+      window.speechSynthesis.paused
+    ) {
       window.speechSynthesis.cancel();
     }
   }
 
   if (clearActiveKey) {
-    updateState({ activeKey: null, activeMode: null, phase: 'idle' });
+    updateState({ activeKey: null, activeMode: null, phase: 'idle', vagdhenuProgress: null });
+  } else {
+    updateState({ vagdhenuProgress: null });
   }
 }
 
@@ -344,8 +418,6 @@ export function pauseSpeech() {
     typeof window !== 'undefined' &&
     'speechSynthesis' in window
   ) {
-    // On mobile browsers where speechSynthesis.pause() is unreliable, pause() marks state paused
-    // and resumeSpeech() cleanly resumes or restarts from cached phonetic form if needed.
     try {
       window.speechSynthesis.pause();
     } catch {
@@ -383,7 +455,6 @@ export async function resumeSpeech() {
       window.speechSynthesis.resume();
       updateState({ phase: 'speaking', error: null });
     } else if (currentSpeechReq && currentSpeechReq.key === state.activeKey) {
-      // Fallback for mobile browsers (e.g. Android WebView/Chrome) where pause() cancelled utterance
       speakViaBrowserSanskritVoice(currentSpeechReq.key, currentSpeechReq.text);
     }
   }
@@ -414,48 +485,12 @@ function setCachedAudioUrl(cacheKey: string, speechKey: string, url: string) {
   }
 }
 
-async function speakViaGeminiServer(
-  key: string,
-  originalText: string,
-  transliteration?: string,
-  nonce?: number
-): Promise<void> {
+async function playAudioObjectUrl(key: string, audioUrl: string, nonce?: number): Promise<void> {
   const audio = getOrCreateSharedAudio();
   if (!audio) {
     throw new Error('Audio playback is unavailable in this browser.');
   }
 
-  const voice = state.geminiVoice;
-  const cacheKey = `${voice}|${originalText}`;
-  let audioUrl = audioCache.get(cacheKey);
-
-  if (!audioUrl) {
-    updateState({ activeKey: key, activeMode: 'audio', phase: 'loading', error: null });
-    const resp = await fetch('/api/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: originalText,
-        transliteration,
-        slow: state.speed === 'slow',
-        voice,
-      }),
-    });
-    const data = (await resp.json().catch(() => ({}))) as {
-      audioBase64?: string;
-      mimeType?: string;
-      error?: string;
-    };
-    if (!resp.ok || !data.audioBase64) {
-      throw new Error(data.error || `Audio request failed (HTTP ${resp.status}).`);
-    }
-    audioUrl = base64ToWavObjectUrl(data.audioBase64, data.mimeType || 'audio/wav');
-    setCachedAudioUrl(cacheKey, key, audioUrl);
-  } else if (!state.cachedKeys.includes(key)) {
-    updateState({ cachedKeys: [...state.cachedKeys, key] });
-  }
-
-  // Bail out cleanly if user switched/stopped before audio arrived
   if (nonce !== undefined && playbackNonce !== nonce) return;
 
   audio.src = audioUrl;
@@ -470,6 +505,7 @@ async function speakViaGeminiServer(
     lastPlayedKey: key,
     activeMode: 'audio',
     phase: 'speaking',
+    vagdhenuProgress: null,
     error: null,
   });
 
@@ -490,6 +526,101 @@ async function speakViaGeminiServer(
   });
 }
 
+async function speakViaVagdhenuBrowser(
+  key: string,
+  originalText: string,
+  nonce: number,
+  signal: AbortSignal
+): Promise<void> {
+  const cacheKey = `vagdhenu|${originalText}`;
+  let audioUrl = audioCache.get(cacheKey);
+
+  if (!audioUrl) {
+    primeMobileAudioGesture();
+    updateState({
+      activeKey: key,
+      activeMode: 'audio',
+      phase: 'loading',
+      vagdhenuProgress: {
+        stage: vagdhenuEngine.isReady() ? 'ode' : 'bank',
+        message: vagdhenuEngine.isReady()
+          ? 'Synthesizing Sanskrit pronunciation…'
+          : 'Loading HF Vāgdhenu Sanskrit TTS model…',
+        progress: vagdhenuEngine.isReady() ? 15 : 2,
+      },
+      error: null,
+    });
+
+    const res = await vagdhenuEngine.synthesize(originalText, {
+      speed: 0.9,
+      signal,
+      onProgress: (progress) => {
+        if (playbackNonce === nonce) {
+          updateState({ vagdhenuProgress: progress });
+        }
+      },
+    });
+
+    if (playbackNonce !== nonce) return;
+
+    audioUrl = URL.createObjectURL(res.wavBlob);
+    setCachedAudioUrl(cacheKey, key, audioUrl);
+    updateState({
+      vagdhenuCached: true,
+      vagdhenuBackend: res.provider,
+      vagdhenuProgress: null,
+    });
+  } else if (!state.cachedKeys.includes(key)) {
+    updateState({ cachedKeys: [...state.cachedKeys, key] });
+  }
+
+  await playAudioObjectUrl(key, audioUrl, nonce);
+}
+
+async function speakViaServerTts(
+  key: string,
+  originalText: string,
+  provider: 'gemini' | 'huggingface',
+  transliteration?: string,
+  nonce?: number,
+  signal?: AbortSignal
+): Promise<void> {
+  const voice = provider === 'gemini' ? state.geminiVoice : state.hfApiModel || 'huggingface';
+  const cacheKey = `${provider}|${voice}|${originalText}`;
+  let audioUrl = audioCache.get(cacheKey);
+
+  if (!audioUrl) {
+    primeMobileAudioGesture();
+    updateState({ activeKey: key, activeMode: 'audio', phase: 'loading', error: null });
+    const resp = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal,
+      body: JSON.stringify({
+        text: originalText,
+        transliteration,
+        slow: state.speed === 'slow',
+        voice: provider === 'gemini' ? state.geminiVoice : undefined,
+        provider,
+      }),
+    });
+    const data = (await resp.json().catch(() => ({}))) as {
+      audioBase64?: string;
+      mimeType?: string;
+      error?: string;
+    };
+    if (!resp.ok || !data.audioBase64) {
+      throw new Error(data.error || `Audio request failed (HTTP ${resp.status}).`);
+    }
+    audioUrl = base64ToWavObjectUrl(data.audioBase64, data.mimeType || 'audio/wav');
+    setCachedAudioUrl(cacheKey, key, audioUrl);
+  } else if (!state.cachedKeys.includes(key)) {
+    updateState({ cachedKeys: [...state.cachedKeys, key] });
+  }
+
+  await playAudioObjectUrl(key, audioUrl, nonce);
+}
+
 function speakViaBrowserSanskritVoice(key: string, originalText: string) {
   if (
     typeof window === 'undefined' ||
@@ -500,13 +631,14 @@ function speakViaBrowserSanskritVoice(key: string, originalText: string) {
       activeKey: null,
       activeMode: null,
       phase: 'idle',
+      vagdhenuProgress: null,
       error: 'Speech playback is not supported in this browser.',
     });
     return;
   }
 
   const cached = browserCache.get(key);
-  let voice = cached?.voice ?? pickBestSanskritBrowserVoice();
+  const voice = cached?.voice ?? pickBestSanskritBrowserVoice();
   let spokenText = cached?.spokenText;
   let lang = cached?.lang;
 
@@ -539,7 +671,6 @@ function speakViaBrowserSanskritVoice(key: string, originalText: string) {
       utterance.lang = lang;
     }
 
-    // Measured Classical Sanskrit pacing preserving vowel quantities
     utterance.rate = state.speed === 'slow' ? 0.72 : 0.88;
     utterance.pitch = 1.0;
 
@@ -555,6 +686,7 @@ function speakViaBrowserSanskritVoice(key: string, originalText: string) {
       lastPlayedKey: key,
       activeMode: 'speech',
       phase: 'speaking',
+      vagdhenuProgress: null,
       error: null,
     });
 
@@ -577,8 +709,6 @@ function speakViaBrowserSanskritVoice(key: string, originalText: string) {
     window.speechSynthesis.speak(utterance);
   };
 
-  // On Android Chrome, calling speak() immediately after cancel() can drop audio; wait 60ms if busy.
-  // When idle, call speak() synchronously in the click event so iOS Safari permits playback.
   if (wasBusy) {
     pendingSpeakTimer = window.setTimeout(() => {
       pendingSpeakTimer = null;
@@ -589,45 +719,142 @@ function speakViaBrowserSanskritVoice(key: string, originalText: string) {
   }
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    (err instanceof DOMException && err.name === 'AbortError') ||
+    (err instanceof Error && err.name === 'AbortError')
+  );
+}
+
 export async function replaySanskrit(options: {
   key: string;
   text: string;
   transliteration?: string;
 }) {
   initSpeechSupport();
-  primeMobileAudioGesture();
 
   const originalText = options.text.trim();
   if (!originalText) return;
 
   cancelInternalPlayback(false);
   const myNonce = playbackNonce;
+  const abortController = new AbortController();
+  currentAbortController = abortController;
   currentSpeechReq = {
     key: options.key,
     text: originalText,
     transliteration: options.transliteration,
   };
 
-  const shouldUseGemini =
-    state.enginePreference === 'gemini' ||
-    (state.enginePreference === 'auto' && state.serverTtsConfigured === true);
+  const pref = state.enginePreference;
 
-  if (shouldUseGemini) {
+  if (pref === 'browser') {
+    speakViaBrowserSanskritVoice(options.key, originalText);
+    return;
+  }
+
+  if (pref === 'gemini') {
     try {
-      await speakViaGeminiServer(options.key, originalText, options.transliteration, myNonce);
+      await speakViaServerTts(
+        options.key,
+        originalText,
+        'gemini',
+        options.transliteration,
+        myNonce,
+        abortController.signal
+      );
       return;
     } catch (err) {
+      if (isAbortError(err) || playbackNonce !== myNonce) return;
       updateState({
         activeKey: null,
         activeMode: null,
         phase: 'idle',
-        error: err instanceof Error ? err.message : 'Unable to replay Sanskrit audio.',
+        vagdhenuProgress: null,
+        error: err instanceof Error ? err.message : 'Unable to synthesize Sanskrit audio.',
       });
       return;
     }
   }
 
-  speakViaBrowserSanskritVoice(options.key, originalText);
+  if (pref === 'huggingface-api') {
+    try {
+      await speakViaServerTts(
+        options.key,
+        originalText,
+        'huggingface',
+        options.transliteration,
+        myNonce,
+        abortController.signal
+      );
+      return;
+    } catch (err) {
+      if (isAbortError(err) || playbackNonce !== myNonce) return;
+      updateState({
+        activeKey: null,
+        activeMode: null,
+        phase: 'idle',
+        vagdhenuProgress: null,
+        error: err instanceof Error ? err.message : 'Unable to reach Hugging Face TTS API.',
+      });
+      return;
+    }
+  }
+
+  // 'vagdhenu' or 'auto' (prefers Hugging Face Vāgdhenu Sanskrit ONNX/WASM model)
+  try {
+    await speakViaVagdhenuBrowser(options.key, originalText, myNonce, abortController.signal);
+    return;
+  } catch (err) {
+    if (isAbortError(err) || playbackNonce !== myNonce) return;
+
+    if (pref === 'vagdhenu') {
+      updateState({
+        activeKey: null,
+        activeMode: null,
+        phase: 'idle',
+        vagdhenuProgress: null,
+        error:
+          err instanceof Error
+            ? `HF Vāgdhenu error: ${err.message}`
+            : 'Unable to run HF Vāgdhenu Sanskrit TTS in this browser.',
+      });
+      return;
+    }
+
+    // In 'auto' mode, gracefully fall back to configured server TTS or Device Sanskrit Voice
+    if (state.geminiConfigured) {
+      try {
+        await speakViaServerTts(
+          options.key,
+          originalText,
+          'gemini',
+          options.transliteration,
+          myNonce,
+          abortController.signal
+        );
+        return;
+      } catch (serverErr) {
+        if (isAbortError(serverErr) || playbackNonce !== myNonce) return;
+      }
+    } else if (state.huggingfaceApiConfigured) {
+      try {
+        await speakViaServerTts(
+          options.key,
+          originalText,
+          'huggingface',
+          options.transliteration,
+          myNonce,
+          abortController.signal
+        );
+        return;
+      } catch (serverErr) {
+        if (isAbortError(serverErr) || playbackNonce !== myNonce) return;
+      }
+    }
+
+    speakViaBrowserSanskritVoice(options.key, originalText);
+  }
 }
 
 export async function speakSanskrit(options: {
@@ -636,7 +863,6 @@ export async function speakSanskrit(options: {
   transliteration?: string;
 }) {
   initSpeechSupport();
-  primeMobileAudioGesture();
 
   const originalText = options.text.trim();
   if (!originalText) return;

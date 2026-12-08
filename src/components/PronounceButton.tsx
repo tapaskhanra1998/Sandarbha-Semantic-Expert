@@ -6,8 +6,11 @@ import {
   setSpeechSpeed,
   setTtsEnginePreference,
   speakSanskrit,
+  stopSpeech,
+  switchToInstantDeviceVoiceAndReplay,
   useSpeechEngineState,
   type GeminiVoiceName,
+  type TtsEnginePreference,
 } from '../utils/sanskritSpeech.js';
 
 interface PronounceButtonProps {
@@ -124,9 +127,8 @@ const GEMINI_VOICES: { id: GeminiVoiceName; label: string }[] = [
 
 export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlProps) {
   const speech = useSpeechEngineState();
-  const usingGemini =
-    speech.enginePreference === 'gemini' ||
-    (speech.enginePreference === 'auto' && speech.serverTtsConfigured === true);
+  const usingGemini = speech.enginePreference === 'gemini' && speech.geminiConfigured === true;
+  const usingBrowser = speech.enginePreference === 'browser';
 
   return (
     <div className="inline-flex flex-wrap items-center gap-2 text-xs">
@@ -160,18 +162,26 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
         </button>
       </div>
 
-      {!compact && speech.serverTtsConfigured === true && (
-        <div className="inline-flex items-center gap-1.5">
+      {!compact && (
+        <div className="inline-flex flex-wrap items-center gap-1.5">
           <select
             aria-label="Sanskrit pronunciation voice engine"
             value={speech.enginePreference}
-            onChange={(e) =>
-              setTtsEnginePreference(e.target.value as 'auto' | 'gemini' | 'browser')
-            }
+            onChange={(e) => setTtsEnginePreference(e.target.value as TtsEnginePreference)}
             className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 focus:border-[#1E40AF] focus:outline-none"
           >
-            <option value="auto">Auto (HD Sanskrit AI)</option>
-            <option value="gemini">HD Sanskrit AI</option>
+            <option value="auto">
+              Auto (HF Vāgdhenu{speech.vagdhenuCached ? ' · Cached' : ''})
+            </option>
+            <option value="vagdhenu">
+              HF Vāgdhenu (Sanskrit ONNX{speech.vagdhenuCached ? ' · Cached' : ''})
+            </option>
+            {speech.huggingfaceApiConfigured && (
+              <option value="huggingface-api">
+                HF API ({speech.hfApiModel || 'Sanskrit_TTS'})
+              </option>
+            )}
+            {speech.geminiConfigured && <option value="gemini">Gemini Sanskrit AI</option>}
             <option value="browser">Device Sanskrit Voice</option>
           </select>
 
@@ -189,10 +199,17 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
               ))}
             </select>
           )}
+
+          {!usingBrowser && !usingGemini && (
+            <span className="font-mono-tabular text-[11px] text-slate-500">
+              Model: gnumanth/sanskrit-tts-wasm
+              {speech.vagdhenuBackend ? ` (${speech.vagdhenuBackend.toUpperCase()})` : ''}
+            </span>
+          )}
         </div>
       )}
 
-      {!compact && !usingGemini && speech.browserVoiceLang && (
+      {!compact && usingBrowser && speech.browserVoiceLang && (
         <span className="font-mono-tabular text-[11px] text-slate-500">
           Voice: Sanskrit ({speech.browserVoiceLang})
         </span>
@@ -203,6 +220,43 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
 
 export function SpeechErrorBanner() {
   const speech = useSpeechEngineState();
+
+  if (speech.phase === 'loading' && speech.vagdhenuProgress) {
+    const pct = Math.max(0, Math.min(100, Math.round(speech.vagdhenuProgress.progress)));
+    return (
+      <div className="mx-auto mt-3 w-full max-w-[1200px] px-4 sm:px-6">
+        <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-950">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">{speech.vagdhenuProgress.message}</span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono-tabular text-[11px] font-semibold">{pct}%</span>
+              <button
+                type="button"
+                onClick={switchToInstantDeviceVoiceAndReplay}
+                className="font-semibold text-[#1E40AF] underline cursor-pointer"
+              >
+                Use Instant Device Voice
+              </button>
+              <button
+                type="button"
+                onClick={stopSpeech}
+                className="font-medium text-slate-600 underline cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-indigo-200">
+            <div
+              className="h-full rounded-full bg-[#1E40AF] transition-all duration-150"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!speech.error) return null;
 
   return (
