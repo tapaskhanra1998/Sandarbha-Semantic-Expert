@@ -4,13 +4,14 @@ import {
   doc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { Lock, LogIn } from 'lucide-react';
+import { Bell, Lock, LogIn, X } from 'lucide-react';
 import {
   applyEditorialOverrides,
   buildInitialEditorialDataset,
@@ -91,11 +92,43 @@ export function App() {
   } | null>(null);
 
   const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => readGuestAttempts());
+  const [pendingCorrectionsCount, setPendingCorrectionsCount] = useState(0);
+  const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<'Corrections' | 'Review'>('Review');
 
   useEffect(() => {
     initSpeechSupport();
     return () => stopSpeech();
   }, []);
+
+  // Real-time admin notification listener for pending user word corrections
+  useEffect(() => {
+    if (!authReady || !isAdmin || !user?.emailVerified) {
+      setPendingCorrectionsCount(0);
+      return;
+    }
+
+    const q = query(
+      collection(db, 'word_corrections'),
+      where('status', '==', 'pending'),
+      limit(100)
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        setPendingCorrectionsCount(snap.size);
+        if (snap.size > 0) {
+          setBannerDismissed(false);
+        }
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'word_corrections');
+      }
+    );
+
+    return () => unsubscribe();
+  }, [authReady, isAdmin, user]);
 
   // Sync WordNet + Amarakosha polysemous bundles + /api/dataset + Firestore editorial_overrides
   useEffect(() => {
@@ -337,8 +370,54 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
-      <Navbar activeScreen={activeScreen} onNavigate={navigateTo} />
+      <Navbar
+        activeScreen={activeScreen}
+        onNavigate={(screen) => {
+          if (screen === 'admin') {
+            setAdminInitialTab(pendingCorrectionsCount > 0 ? 'Corrections' : 'Review');
+          }
+          navigateTo(screen);
+        }}
+        pendingCorrectionsCount={isAdmin ? pendingCorrectionsCount : 0}
+      />
       <SpeechErrorBanner />
+
+      {isAdmin && pendingCorrectionsCount > 0 && activeScreen !== 'admin' && !bannerDismissed && (
+        <div className="mx-auto mt-4 w-full max-w-[1200px] px-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950">
+            <div className="flex items-center gap-2 font-medium">
+              <Bell className="h-4 w-4 text-amber-700 shrink-0" />
+              <span>
+                <span className="font-mono-tabular font-semibold">{pendingCorrectionsCount}</span>{' '}
+                {pendingCorrectionsCount === 1
+                  ? 'user word correction is'
+                  : 'user word corrections are'}{' '}
+                awaiting admin review.
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminInitialTab('Corrections');
+                  navigateTo('admin');
+                }}
+                className="rounded-md bg-amber-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-900 cursor-pointer"
+              >
+                Review Corrections →
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss notification"
+                onClick={() => setBannerDismissed(true)}
+                className="rounded p-1 text-amber-800 hover:bg-amber-100 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {authError && (
         <div className="mx-auto mt-4 w-full max-w-[1200px] px-4 sm:px-6">
@@ -459,6 +538,7 @@ export function App() {
             <DatasetAdminScreen
               dataset={dataset}
               onRefreshDataset={(next) => setDataset(next)}
+              initialTab={adminInitialTab}
             />
           ) : (
             <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center space-y-4">

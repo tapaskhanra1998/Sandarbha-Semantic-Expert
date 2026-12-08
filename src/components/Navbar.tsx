@@ -16,9 +16,14 @@ import { useAuth } from '../contexts/AuthContext.js';
 interface NavbarProps {
   activeScreen: ScreenId;
   onNavigate: (screen: ScreenId) => void;
+  pendingCorrectionsCount?: number;
 }
 
-export function Navbar({ activeScreen, onNavigate }: NavbarProps) {
+export function Navbar({
+  activeScreen,
+  onNavigate,
+  pendingCorrectionsCount = 0,
+}: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, isAdmin, signingIn, signInWithGoogle, signOutUser } = useAuth();
 
@@ -94,13 +99,21 @@ export function Navbar({ activeScreen, onNavigate }: NavbarProps) {
                   key={item.id}
                   type="button"
                   onClick={() => handleNav(item.id)}
-                  className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer border-b-2 ${
+                  className={`whitespace-nowrap shrink-0 py-1 transition-colors cursor-pointer border-b-2 inline-flex items-center ${
                     isActive
                       ? 'border-[#1E40AF] text-[#1E40AF]'
                       : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  {item.id === 'admin' && pendingCorrectionsCount > 0 && (
+                    <span
+                      aria-label={`${pendingCorrectionsCount} pending word corrections`}
+                      className="ml-1.5 inline-flex items-center rounded-md bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900"
+                    >
+                      {pendingCorrectionsCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -173,6 +186,11 @@ export function Navbar({ activeScreen, onNavigate }: NavbarProps) {
                 >
                   <span>{item.label}</span>
                   {item.id === 'quiz' && <HelpCircle className="h-4 w-4 text-[#B45309]" />}
+                  {item.id === 'admin' && pendingCorrectionsCount > 0 && (
+                    <span className="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 font-mono-tabular text-xs font-semibold text-amber-900">
+                      {pendingCorrectionsCount}
+                    </span>
+                  )}
                 </button>
               ))}
 

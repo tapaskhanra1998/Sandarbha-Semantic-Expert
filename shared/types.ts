@@ -124,3 +124,33 @@ export interface ImportValidationResult {
   previewMeanings: MeaningRecord[];
   previewMcqs: HydratedMcq[];
 }
+
+export type WordCorrectionStatus = 'pending' | 'accepted' | 'edited_accepted' | 'rejected';
+
+export interface WordCorrectionRecord {
+  correction_id: string;
+  word_id: string;
+  meaning_id: string;
+  entry_id: string;
+  word: string;
+  sourceName: string;
+  sourceRef: string;
+  originalHeadword: string;
+  originalMeaningEn: string;
+  originalMeaningSa: string;
+  originalExampleSa: string;
+  suggestedHeadword: string;
+  suggestedMeaningEn: string;
+  suggestedMeaningSa: string;
+  suggestedExampleSa: string;
+  reason: string;
+  submittedByUid: string;
+  submittedByName: string;
+  submittedByEmail: string;
+  status: WordCorrectionStatus;
+  adminComment?: string;
+  reviewedByUid?: string;
+  reviewedByEmail?: string;
+  createdAtIso?: string;
+}
+

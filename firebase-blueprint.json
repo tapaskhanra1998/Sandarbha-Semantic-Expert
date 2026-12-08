@@ -232,6 +232,80 @@
         "savedByEmail",
         "createdAt"
       ]
+    },
+    "WordCorrection": {
+      "title": "WordCorrection",
+      "description": "User-submitted correction on a Sanskrit lexical entry awaiting admin review (accept, edit, or reject).",
+      "type": "object",
+      "properties": {
+        "correction_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "word_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "meaning_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entry_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "word": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "sourceName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sourceRef": { "type": "string", "maxLength": 120 },
+        "originalHeadword": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "originalMeaningEn": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "originalMeaningSa": { "type": "string", "maxLength": 500 },
+        "originalExampleSa": { "type": "string", "maxLength": 600 },
+        "suggestedHeadword": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "suggestedMeaningEn": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "suggestedMeaningSa": { "type": "string", "maxLength": 500 },
+        "suggestedExampleSa": { "type": "string", "maxLength": 600 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "submittedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "submittedByEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "edited_accepted", "rejected"]
+        },
+        "adminComment": { "type": "string", "maxLength": 500 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByEmail": { "type": "string", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "correction_id",
+        "word_id",
+        "meaning_id",
+        "entry_id",
+        "word",
+        "sourceName",
+        "sourceRef",
+        "originalHeadword",
+        "originalMeaningEn",
+        "originalMeaningSa",
+        "originalExampleSa",
+        "suggestedHeadword",
+        "suggestedMeaningEn",
+        "suggestedMeaningSa",
+        "suggestedExampleSa",
+        "reason",
+        "submittedByUid",
+        "submittedByName",
+        "submittedByEmail",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -254,6 +328,10 @@
     "/admin_snapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/AdminDatasetSnapshot" },
       "description": "Admin-only processed dataset snapshot logs and file archive manifests."
+    },
+    "/word_corrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/WordCorrection" },
+      "description": "Corrections submitted by verified signed-in users on word entries; isolated to submitter & admins, and moderated strictly by verified admins."
     }
   }
 }

@@ -1,7 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
-import { BookOpen, CheckCircle2, Clock, ExternalLink, HelpCircle, Search } from 'lucide-react';
-import type { HydratedMcq, MeaningRecord, SourceName, WordRecord } from '../../shared/types.js';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { BookOpen, CheckCircle2, Clock, Edit3, ExternalLink, HelpCircle, Search } from 'lucide-react';
+import type {
+  HydratedMcq,
+  MeaningRecord,
+  SourceName,
+  WordCorrectionRecord,
+  WordRecord,
+} from '../../shared/types.js';
+import { useAuth } from '../contexts/AuthContext.js';
+import { db } from '../firebase.js';
 import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
+import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
 
 interface WordExplorerScreenProps {
   words: WordRecord[];
@@ -26,13 +36,83 @@ export function WordExplorerScreen({
   onLearnWord,
   onQuizWord,
 }: WordExplorerScreenProps) {
+  const { user } = useAuth();
   const [search, setSearch] = useState(initialSearch);
   const [sourceFilter, setSourceFilter] = useState<'All' | SourceName>('All');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
+  const [correctionEntry, setCorrectionEntry] = useState<MeaningRecord | null>(null);
+  const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);
+  const [myCorrections, setMyCorrections] = useState<WordCorrectionRecord[]>([]);
 
   useEffect(() => {
     setVisibleLimit(PAGE_SIZE);
   }, [search]);
+
+  useEffect(() => {
+    if (!user?.emailVerified) {
+      setMyCorrections([]);
+      return;
+    }
+    const uid = user.uid;
+    let active = true;
+    async function loadMyCorrections() {
+      try {
+        const q = query(
+          collection(db, 'word_corrections'),
+          where('submittedByUid', '==', uid),
+          limit(50)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const rows: WordCorrectionRecord[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d && d.correction_id) {
+            rows.push({
+              correction_id: String(d.correction_id),
+              word_id: String(d.word_id ?? ''),
+              meaning_id: String(d.meaning_id ?? ''),
+              entry_id: String(d.entry_id ?? ''),
+              word: String(d.word ?? ''),
+              sourceName: String(d.sourceName ?? ''),
+              sourceRef: String(d.sourceRef ?? ''),
+              originalHeadword: String(d.originalHeadword ?? ''),
+              originalMeaningEn: String(d.originalMeaningEn ?? ''),
+              originalMeaningSa: String(d.originalMeaningSa ?? ''),
+              originalExampleSa: String(d.originalExampleSa ?? ''),
+              suggestedHeadword: String(d.suggestedHeadword ?? ''),
+              suggestedMeaningEn: String(d.suggestedMeaningEn ?? ''),
+              suggestedMeaningSa: String(d.suggestedMeaningSa ?? ''),
+              suggestedExampleSa: String(d.suggestedExampleSa ?? ''),
+              reason: String(d.reason ?? ''),
+              submittedByUid: String(d.submittedByUid ?? ''),
+              submittedByName: String(d.submittedByName ?? ''),
+              submittedByEmail: String(d.submittedByEmail ?? ''),
+              status: (d.status as WordCorrectionRecord['status']) ?? 'pending',
+              adminComment: typeof d.adminComment === 'string' ? d.adminComment : undefined,
+            });
+          }
+        });
+        setMyCorrections(rows);
+      } catch {
+        // Ignore if user has no submitted corrections yet
+      }
+    }
+    void loadMyCorrections();
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const myCorrectionByMeaningId = useMemo(() => {
+    const map = new Map<string, WordCorrectionRecord>();
+    for (const c of myCorrections) {
+      if (!map.has(c.meaning_id)) {
+        map.set(c.meaning_id, c);
+      }
+    }
+    return map;
+  }, [myCorrections]);
 
   // Pre-index meanings & MCQs by word_id in O(M) so rendering never runs nested .filter()
   const { meaningsByWord, wordCountsBySource, availableSources, mcqCountByWord } = useMemo(() => {
@@ -337,6 +417,19 @@ export function WordExplorerScreen({
                 </div>
               </div>
 
+              {correctionBanner && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+                  <span>{correctionBanner}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCorrectionBanner(null)}
+                    className="underline cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
               {/* Entries List */}
               <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-200">
                 {activeMeanings.length === 0 ? (
@@ -344,97 +437,145 @@ export function WordExplorerScreen({
                     No entries match the current source filter or search term.
                   </div>
                 ) : (
-                  activeMeanings.map((entry) => (
-                    <article key={entry.id} className="p-5 space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono-tabular font-medium text-slate-700">
-                            {entry.entry_id}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-medium text-slate-700">{entry.source_name}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono-tabular">
-                            {entry.source_name === 'Amarakosha'
-                              ? 'Verse'
-                              : entry.source_name === 'Sanskrit WordNet'
-                              ? 'Synset'
-                              : 'Ref'}{' '}
-                            {entry.source_ref}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span
-                            className={`inline-flex items-center gap-1 font-medium ${
-                              entry.verification_status === 'verified'
-                                ? 'text-emerald-700'
-                                : 'text-amber-700'
-                            }`}
-                          >
-                            {entry.verification_status === 'verified' ? (
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                            ) : (
-                              <Clock className="h-3.5 w-3.5" />
-                            )}
-                            {entry.verification_status === 'verified' ? 'Verified' : 'Pending'}
-                          </span>
-                          {entry.source_url && (
-                            <a
-                              href={entry.source_url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[#1E40AF] hover:underline whitespace-nowrap"
+                  activeMeanings.map((entry) => {
+                    const userCorrection = myCorrectionByMeaningId.get(entry.id);
+                    return (
+                      <article key={entry.id} className="p-5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono-tabular font-medium text-slate-700">
+                              {entry.entry_id}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-medium text-slate-700">{entry.source_name}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-tabular">
+                              {entry.source_name === 'Amarakosha'
+                                ? 'Verse'
+                                : entry.source_name === 'Sanskrit WordNet'
+                                ? 'Synset'
+                                : 'Ref'}{' '}
+                              {entry.source_ref}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <span
+                              className={`inline-flex items-center gap-1 font-medium ${
+                                entry.verification_status === 'verified'
+                                  ? 'text-emerald-700'
+                                  : 'text-amber-700'
+                              }`}
                             >
-                              Source
-                              <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
+                              {entry.verification_status === 'verified' ? (
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                              ) : (
+                                <Clock className="h-3.5 w-3.5" />
+                              )}
+                              {entry.verification_status === 'verified' ? 'Verified' : 'Pending'}
+                            </span>
+                            {entry.source_url && (
+                              <a
+                                href={entry.source_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[#1E40AF] hover:underline whitespace-nowrap"
+                              >
+                                Source
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setCorrectionEntry(entry)}
+                              className="inline-flex min-h-[36px] sm:min-h-[30px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
+                            >
+                              <Edit3 className="h-3 w-3" />
+                              Correction
+                            </button>
+                          </div>
                         </div>
-                      </div>
 
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-baseline">
-                        <div className="sm:col-span-3 flex items-center gap-2">
-                          <span className="font-sa text-lg font-semibold text-slate-900">
-                            {entry.headword}
-                          </span>
-                          <PronounceButton
-                            speechKey={`explorer-head-${entry.entry_id}`}
-                            text={entry.headword}
-                            size="sm"
-                            variant="subtle"
-                          />
-                        </div>
-                        <div className="sm:col-span-9 space-y-1">
-                          <p className="text-sm font-medium text-slate-900">{entry.meaning_en}</p>
-                          {entry.meaning_sa && (
-                            <p className="font-sa text-sm text-slate-600">{entry.meaning_sa}</p>
-                          )}
-                          {entry.example_sa && (
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              <p className="font-sa text-sm text-slate-700">
-                                <span className="font-sans text-xs font-medium text-slate-500 mr-2">
-                                  Example:
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-baseline">
+                          <div className="sm:col-span-3 flex items-center gap-2">
+                            <span className="font-sa text-lg font-semibold text-slate-900">
+                              {entry.headword}
+                            </span>
+                            <PronounceButton
+                              speechKey={`explorer-head-${entry.entry_id}`}
+                              text={entry.headword}
+                              size="sm"
+                              variant="subtle"
+                            />
+                          </div>
+                          <div className="sm:col-span-9 space-y-1">
+                            <p className="text-sm font-medium text-slate-900">{entry.meaning_en}</p>
+                            {entry.meaning_sa && (
+                              <p className="font-sa text-sm text-slate-600">{entry.meaning_sa}</p>
+                            )}
+                            {entry.example_sa && (
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
+                                <p className="font-sa text-sm text-slate-700">
+                                  <span className="font-sans text-xs font-medium text-slate-500 mr-2">
+                                    Example:
+                                  </span>
+                                  {entry.example_sa}
+                                </p>
+                                <PronounceButton
+                                  speechKey={`explorer-ex-${entry.entry_id}`}
+                                  text={entry.example_sa}
+                                  size="sm"
+                                  variant="subtle"
+                                />
+                              </div>
+                            )}
+                            {userCorrection && (
+                              <p className="pt-1 text-xs text-slate-600">
+                                Your correction:{' '}
+                                <span
+                                  className={`font-semibold ${
+                                    userCorrection.status === 'pending'
+                                      ? 'text-amber-700'
+                                      : userCorrection.status === 'rejected'
+                                      ? 'text-red-700'
+                                      : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {userCorrection.status === 'pending'
+                                    ? 'Pending admin review'
+                                    : userCorrection.status === 'rejected'
+                                    ? 'Rejected by admin'
+                                    : userCorrection.status === 'edited_accepted'
+                                    ? 'Edited & accepted by admin'
+                                    : 'Accepted by admin'}
                                 </span>
-                                {entry.example_sa}
+                                {userCorrection.adminComment && ` — ${userCorrection.adminComment}`}
                               </p>
-                              <PronounceButton
-                                speechKey={`explorer-ex-${entry.entry_id}`}
-                                text={entry.example_sa}
-                                size="sm"
-                                variant="subtle"
-                              />
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  ))
+                      </article>
+                    );
+                  })
                 )}
               </div>
             </>
           )}
         </section>
       </div>
+
+      {correctionEntry && (
+        <WordCorrectionModal
+          key={correctionEntry.id}
+          entry={correctionEntry}
+          onClose={() => setCorrectionEntry(null)}
+          onSubmitted={(record) => {
+            setMyCorrections((prev) => [record, ...prev]);
+            setCorrectionBanner(
+              `Correction submitted for "${record.originalHeadword}". The admin has been notified for review.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

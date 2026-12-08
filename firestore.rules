@@ -242,6 +242,174 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidWordCorrectionCreate(data, correctionId) {
+      return data.keys().hasAll([
+          'correction_id',
+          'word_id',
+          'meaning_id',
+          'entry_id',
+          'word',
+          'sourceName',
+          'sourceRef',
+          'originalHeadword',
+          'originalMeaningEn',
+          'originalMeaningSa',
+          'originalExampleSa',
+          'suggestedHeadword',
+          'suggestedMeaningEn',
+          'suggestedMeaningSa',
+          'suggestedExampleSa',
+          'reason',
+          'submittedByUid',
+          'submittedByName',
+          'submittedByEmail',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'correction_id',
+          'word_id',
+          'meaning_id',
+          'entry_id',
+          'word',
+          'sourceName',
+          'sourceRef',
+          'originalHeadword',
+          'originalMeaningEn',
+          'originalMeaningSa',
+          'originalExampleSa',
+          'suggestedHeadword',
+          'suggestedMeaningEn',
+          'suggestedMeaningSa',
+          'suggestedExampleSa',
+          'reason',
+          'submittedByUid',
+          'submittedByName',
+          'submittedByEmail',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.correction_id is string
+        && data.correction_id == correctionId
+        && data.correction_id.size() >= 1
+        && data.correction_id.size() <= 64
+        && data.correction_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.word_id is string
+        && data.word_id.size() >= 1
+        && data.word_id.size() <= 32
+        && data.word_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.meaning_id is string && data.meaning_id.size() >= 1 && data.meaning_id.size() <= 128
+        && data.entry_id is string && data.entry_id.size() >= 1 && data.entry_id.size() <= 128
+        && data.word is string && data.word.size() >= 1 && data.word.size() <= 120
+        && data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 80
+        && data.sourceRef is string && data.sourceRef.size() <= 120
+        && data.originalHeadword is string && data.originalHeadword.size() >= 1 && data.originalHeadword.size() <= 120
+        && data.originalMeaningEn is string && data.originalMeaningEn.size() >= 1 && data.originalMeaningEn.size() <= 500
+        && data.originalMeaningSa is string && data.originalMeaningSa.size() <= 500
+        && data.originalExampleSa is string && data.originalExampleSa.size() <= 600
+        && data.suggestedHeadword is string && data.suggestedHeadword.size() >= 1 && data.suggestedHeadword.size() <= 120
+        && data.suggestedMeaningEn is string && data.suggestedMeaningEn.size() >= 1 && data.suggestedMeaningEn.size() <= 500
+        && data.suggestedMeaningSa is string && data.suggestedMeaningSa.size() <= 500
+        && data.suggestedExampleSa is string && data.suggestedExampleSa.size() <= 600
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
+        && data.submittedByUid is string
+        && data.submittedByUid == request.auth.uid
+        && data.submittedByUid.size() >= 1
+        && data.submittedByUid.size() <= 128
+        && data.submittedByUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 120
+        && data.submittedByEmail is string
+        && data.submittedByEmail == request.auth.token.email
+        && data.submittedByEmail.size() >= 3
+        && data.submittedByEmail.size() <= 254
+        && data.status == 'pending'
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidWordCorrectionAdminUpdate(data, existingData, correctionId) {
+      return data.keys().hasAll([
+          'correction_id',
+          'word_id',
+          'meaning_id',
+          'entry_id',
+          'word',
+          'sourceName',
+          'sourceRef',
+          'originalHeadword',
+          'originalMeaningEn',
+          'originalMeaningSa',
+          'originalExampleSa',
+          'suggestedHeadword',
+          'suggestedMeaningEn',
+          'suggestedMeaningSa',
+          'suggestedExampleSa',
+          'reason',
+          'submittedByUid',
+          'submittedByName',
+          'submittedByEmail',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'correction_id',
+          'word_id',
+          'meaning_id',
+          'entry_id',
+          'word',
+          'sourceName',
+          'sourceRef',
+          'originalHeadword',
+          'originalMeaningEn',
+          'originalMeaningSa',
+          'originalExampleSa',
+          'suggestedHeadword',
+          'suggestedMeaningEn',
+          'suggestedMeaningSa',
+          'suggestedExampleSa',
+          'reason',
+          'submittedByUid',
+          'submittedByName',
+          'submittedByEmail',
+          'status',
+          'adminComment',
+          'reviewedByUid',
+          'reviewedByEmail',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.diff(existingData).affectedKeys().hasOnly([
+          'suggestedHeadword',
+          'suggestedMeaningEn',
+          'suggestedMeaningSa',
+          'suggestedExampleSa',
+          'status',
+          'adminComment',
+          'reviewedByUid',
+          'reviewedByEmail',
+          'updatedAt'
+        ])
+        && data.correction_id == correctionId
+        && data.correction_id == existingData.correction_id
+        && data.word_id == existingData.word_id
+        && data.meaning_id == existingData.meaning_id
+        && data.submittedByUid == existingData.submittedByUid
+        && data.submittedByEmail == existingData.submittedByEmail
+        && data.createdAt == existingData.createdAt
+        && data.suggestedHeadword is string && data.suggestedHeadword.size() >= 1 && data.suggestedHeadword.size() <= 120
+        && data.suggestedMeaningEn is string && data.suggestedMeaningEn.size() >= 1 && data.suggestedMeaningEn.size() <= 500
+        && data.suggestedMeaningSa is string && data.suggestedMeaningSa.size() <= 500
+        && data.suggestedExampleSa is string && data.suggestedExampleSa.size() <= 600
+        && data.status in ['pending', 'accepted', 'edited_accepted', 'rejected']
+        && (!('adminComment' in data) || (data.adminComment is string && data.adminComment.size() <= 500))
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid == request.auth.uid && isValidId(data.reviewedByUid)))
+        && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail == request.auth.token.email && data.reviewedByEmail.size() >= 3 && data.reviewedByEmail.size() <= 254))
+        && data.updatedAt == request.time;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -312,6 +480,21 @@ service cloud.firestore {
         && isValidAdminSnapshot(incoming(), snapshotId);
       allow update: if false;
       allow delete: if isAdmin() && isValidId(snapshotId);
+    }
+
+    match /word_corrections/{correctionId} {
+      allow get: if isVerifiedUser()
+        && isValidId(correctionId)
+        && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(correctionId)
+        && isValidWordCorrectionCreate(incoming(), correctionId);
+      allow update: if isAdmin()
+        && isValidId(correctionId)
+        && isValidWordCorrectionAdminUpdate(incoming(), existing(), correctionId);
+      allow delete: if isAdmin() && isValidId(correctionId);
     }
   }
 }

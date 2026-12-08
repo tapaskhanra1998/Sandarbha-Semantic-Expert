@@ -6,6 +6,7 @@
 3. Attempts are immutable once created (`allow update: if false`), and only the owner can create, list, or delete their own attempts.
 4. Admin role (`isAdmin()`) requires `email_verified == true` and an email strictly matching the authorized admin allowlist (`tapasvyoma@gmail.com`, `tapas.vyoma@gmail.com`, or `tapaskhanra1998@gmail.com`). Clients cannot self-assign admin status in `/users/{userId}` or `/admins/{adminId}`.
 5. Processed dataset snapshots (`/admin_snapshots/{snapshotId}`) are readable, creatable, and deletable exclusively by verified allowlisted admins (`isAdmin()`), never by regular learners or unauthenticated requests.
+6. Word entry corrections (`/word_corrections/{correctionId}`) may only be created by verified signed-in users with `submittedByUid == request.auth.uid` and `status == 'pending'`. Read access is strictly isolated to the original submitter (`submittedByUid == request.auth.uid`) or a verified admin (`isAdmin()`). Only verified admins (`isAdmin()`) may update (accept, edit, or reject) or delete corrections.
 
 ## Adversarial Test Cases ("Dirty Dozen" Rejections)
 1. Unauthenticated read/write to `/users/u1` -> `PERMISSION_DENIED`
@@ -21,4 +22,7 @@
 11. User `u1` updating an existing attempt -> `PERMISSION_DENIED`
 12. Non-admin `u1` writing to `/admins/u1` -> `PERMISSION_DENIED`
 13. Non-admin `u1` reading or writing `/admin_snapshots/s1` -> `PERMISSION_DENIED`
+14. User `u1` creating `/word_corrections/c1` with `status: 'accepted'` or `submittedByUid: 'u2'` -> `PERMISSION_DENIED`
+15. Non-admin `u1` updating `/word_corrections/c1` to accept their own correction or reading `u2`'s correction -> `PERMISSION_DENIED`
+
 

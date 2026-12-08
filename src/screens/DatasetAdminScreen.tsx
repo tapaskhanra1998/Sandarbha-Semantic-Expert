@@ -1,12 +1,15 @@
 import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
 import {
   collection,
+  deleteDoc,
   doc,
   getDocs,
   limit,
+  onSnapshot,
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
@@ -15,10 +18,13 @@ import {
   Clock,
   Database,
   Download,
+  Edit3,
   FileSpreadsheet,
   Save,
   Search,
+  Trash2,
   Upload,
+  XCircle,
 } from 'lucide-react';
 import { validateAndParseCsvImport } from '../../shared/csvParser.js';
 import {
@@ -36,17 +42,29 @@ import type {
   EditorialDataset,
   HydratedMcq,
   ImportValidationResult,
+  MeaningRecord,
+  SourceName,
   VerificationStatus,
+  WordCorrectionRecord,
+  WordCorrectionStatus,
 } from '../../shared/types.js';
 import { db, handleFirestoreError, OperationType } from '../firebase.js';
 import { useAuth } from '../contexts/AuthContext.js';
 
+export type SheetTab =
+  | 'Corrections'
+  | 'Review'
+  | 'MCQs'
+  | 'Words'
+  | 'Meanings'
+  | 'Sentences'
+  | 'Explanations';
+
 interface DatasetAdminScreenProps {
   dataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
   onRefreshDataset: (next: EditorialDataset & { hydratedMcqs: HydratedMcq[] }) => void;
+  initialTab?: SheetTab;
 }
-
-type SheetTab = 'Words' | 'Meanings' | 'Sentences' | 'MCQs' | 'Explanations' | 'Review';
 
 const SAMPLE_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
 Q103,W007,शास्त्र,śāstra,शास्त्रम्,सङ्गीतशास्त्रं सप्तस्वराणां नियमं वर्णयति।,Musicology describes the rules of the seven musical notes.,Branch of systematic science/art,Iron sword,Tax,Gambling die,0,Foundational,Sanskrit WordNet,6421,सङ्गीत- … सप्तस्वराणां नियमम्,music + rules of seven notes,Compound सङ्गीतशास्त्रम् denoting a systematic discipline.,Combined with सङ्गीत (music) and rules of the seven notes it denotes the discipline of musicology.,pending`;
@@ -64,10 +82,25 @@ interface SavedSnapshotMeta {
   note?: string;
 }
 
-export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminScreenProps) {
+interface CorrectionDraft {
+  headword: string;
+  meaningEn: string;
+  meaningSa: string;
+  exampleSa: string;
+  adminComment: string;
+}
+
+export function DatasetAdminScreen({
+  dataset,
+  onRefreshDataset,
+  initialTab = 'Review',
+}: DatasetAdminScreenProps) {
   const { user } = useAuth();
-  const [activeSheet, setActiveSheet] = useState<SheetTab>('Review');
+  const [activeSheet, setActiveSheet] = useState<SheetTab>(initialTab);
   const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('all');
+  const [correctionFilter, setCorrectionFilter] = useState<
+    'pending' | 'accepted' | 'rejected' | 'all'
+  >('pending');
   const [sheetSearch, setSheetSearch] = useState('');
   const [rowLimit, setRowLimit] = useState(40);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -79,6 +112,15 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
   const [savingSnapshot, setSavingSnapshot] = useState(false);
   const [snapshots, setSnapshots] = useState<SavedSnapshotMeta[]>([]);
   const [serverArchiveSaved, setServerArchiveSaved] = useState<boolean | null>(null);
+  const [corrections, setCorrections] = useState<WordCorrectionRecord[]>([]);
+  const [correctionDrafts, setCorrectionDrafts] = useState<Record<string, CorrectionDraft>>({});
+  const [correctionBusyId, setCorrectionBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveSheet(initialTab);
+    }
+  }, [initialTab]);
 
   const getAuthHeaders = async (): Promise<Record<string, string>> => {
     const token = user ? await user.getIdToken() : '';
@@ -90,8 +132,87 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
 
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
   const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'pending').length;
+  const pendingCorrectionsCount = corrections.filter((c) => c.status === 'pending').length;
 
   const manifest = useMemo(() => buildAdminDatasetManifest(dataset), [dataset]);
+
+  useEffect(() => {
+    if (!user?.emailVerified) return;
+
+    const q = query(collection(db, 'word_corrections'), limit(100));
+    const unsubscribe = onSnapshot(
+      q,
+      (snap) => {
+        const loaded: WordCorrectionRecord[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d && d.correction_id) {
+            const createdVal =
+              d.createdAt && typeof d.createdAt.toDate === 'function'
+                ? d.createdAt.toDate().toISOString()
+                : undefined;
+            loaded.push({
+              correction_id: String(d.correction_id),
+              word_id: String(d.word_id ?? ''),
+              meaning_id: String(d.meaning_id ?? ''),
+              entry_id: String(d.entry_id ?? ''),
+              word: String(d.word ?? ''),
+              sourceName: String(d.sourceName ?? ''),
+              sourceRef: String(d.sourceRef ?? ''),
+              originalHeadword: String(d.originalHeadword ?? ''),
+              originalMeaningEn: String(d.originalMeaningEn ?? ''),
+              originalMeaningSa: String(d.originalMeaningSa ?? ''),
+              originalExampleSa: String(d.originalExampleSa ?? ''),
+              suggestedHeadword: String(d.suggestedHeadword ?? ''),
+              suggestedMeaningEn: String(d.suggestedMeaningEn ?? ''),
+              suggestedMeaningSa: String(d.suggestedMeaningSa ?? ''),
+              suggestedExampleSa: String(d.suggestedExampleSa ?? ''),
+              reason: String(d.reason ?? ''),
+              submittedByUid: String(d.submittedByUid ?? ''),
+              submittedByName: String(d.submittedByName ?? ''),
+              submittedByEmail: String(d.submittedByEmail ?? ''),
+              status: (d.status as WordCorrectionStatus) ?? 'pending',
+              adminComment: typeof d.adminComment === 'string' ? d.adminComment : undefined,
+              reviewedByUid: typeof d.reviewedByUid === 'string' ? d.reviewedByUid : undefined,
+              reviewedByEmail:
+                typeof d.reviewedByEmail === 'string' ? d.reviewedByEmail : undefined,
+              createdAtIso: createdVal,
+            });
+          }
+        });
+
+        loaded.sort((a, b) => {
+          if (a.status === 'pending' && b.status !== 'pending') return -1;
+          if (a.status !== 'pending' && b.status === 'pending') return 1;
+          return (b.createdAtIso ?? b.correction_id).localeCompare(
+            a.createdAtIso ?? a.correction_id
+          );
+        });
+
+        setCorrections(loaded);
+        setCorrectionDrafts((prev) => {
+          const next = { ...prev };
+          for (const item of loaded) {
+            if (!next[item.correction_id]) {
+              next[item.correction_id] = {
+                headword: item.suggestedHeadword,
+                meaningEn: item.suggestedMeaningEn,
+                meaningSa: item.suggestedMeaningSa,
+                exampleSa: item.suggestedExampleSa,
+                adminComment: item.adminComment ?? '',
+              };
+            }
+          }
+          return next;
+        });
+      },
+      (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'word_corrections');
+      }
+    );
+
+    return () => unsubscribe();
+  }, [user]);
 
   useEffect(() => {
     if (!user?.emailVerified) return;
@@ -435,6 +556,186 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     }
   };
 
+  const updateDraftField = (
+    correctionId: string,
+    field: keyof CorrectionDraft,
+    value: string
+  ) => {
+    setCorrectionDrafts((prev) => ({
+      ...prev,
+      [correctionId]: {
+        ...(prev[correctionId] ?? {
+          headword: '',
+          meaningEn: '',
+          meaningSa: '',
+          exampleSa: '',
+          adminComment: '',
+        }),
+        [field]: value,
+      },
+    }));
+  };
+
+  const handleAcceptCorrection = async (c: WordCorrectionRecord) => {
+    if (!user || !user.email) return;
+    const draft = correctionDrafts[c.correction_id] ?? {
+      headword: c.suggestedHeadword,
+      meaningEn: c.suggestedMeaningEn,
+      meaningSa: c.suggestedMeaningSa,
+      exampleSa: c.suggestedExampleSa,
+      adminComment: c.adminComment ?? '',
+    };
+
+    const finalHeadword = draft.headword.trim().slice(0, 120);
+    const finalMeaningEn = draft.meaningEn.trim().slice(0, 500);
+    const finalMeaningSa = draft.meaningSa.trim().slice(0, 500);
+    const finalExampleSa = draft.exampleSa.trim().slice(0, 600);
+    const adminComment = draft.adminComment.trim().slice(0, 500);
+
+    if (!finalHeadword || !finalMeaningEn) {
+      setErrorMessage('Headword and English meaning cannot be empty when accepting a correction.');
+      return;
+    }
+
+    const edited =
+      finalHeadword !== c.suggestedHeadword ||
+      finalMeaningEn !== c.suggestedMeaningEn ||
+      finalMeaningSa !== c.suggestedMeaningSa ||
+      finalExampleSa !== c.suggestedExampleSa;
+    const nextStatus: WordCorrectionStatus = edited ? 'edited_accepted' : 'accepted';
+
+    const existingMeaning = dataset.meanings.find((m) => m.id === c.meaning_id);
+    const updatedMeaning: MeaningRecord = existingMeaning
+      ? {
+          ...existingMeaning,
+          headword: finalHeadword,
+          meaning_en: finalMeaningEn,
+          meaning_sa: finalMeaningSa,
+          example_sa: finalExampleSa,
+          verification_status: 'verified',
+        }
+      : {
+          id: c.meaning_id,
+          word_id: c.word_id,
+          entry_id: c.entry_id,
+          word: c.word,
+          headword: finalHeadword,
+          source_name: (c.sourceName || 'Editorial Sheet') as SourceName,
+          source_ref: c.sourceRef,
+          source_url: '',
+          meaning_en: finalMeaningEn,
+          meaning_sa: finalMeaningSa,
+          example_sa: finalExampleSa,
+          verification_status: 'verified',
+        };
+
+    const payloadJson = JSON.stringify(updatedMeaning);
+    if (payloadJson.length > 8000) {
+      setErrorMessage('Updated meaning entry exceeds the 8,000-character storage limit.');
+      return;
+    }
+
+    setCorrectionBusyId(c.correction_id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const overrideId = sanitizeOverrideDocId(`meaning_entry__${updatedMeaning.id}`);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'word_corrections', c.correction_id), {
+        suggestedHeadword: finalHeadword,
+        suggestedMeaningEn: finalMeaningEn,
+        suggestedMeaningSa: finalMeaningSa,
+        suggestedExampleSa: finalExampleSa,
+        status: nextStatus,
+        adminComment,
+        reviewedByUid: user.uid,
+        reviewedByEmail: user.email,
+        updatedAt: serverTimestamp(),
+      });
+      batch.set(doc(db, 'editorial_overrides', overrideId), {
+        override_id: overrideId,
+        kind: 'meaning_entry',
+        targetType: 'meaning',
+        targetId: updatedMeaning.id.slice(0, 128),
+        status: 'verified',
+        payloadJson,
+        updatedBy: user.uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      try {
+        await batch.commit();
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `word_corrections/${c.correction_id}`);
+      }
+
+      try {
+        const headers = await getAuthHeaders();
+        await fetch('/api/dataset/publish', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ meanings: [updatedMeaning], mcqs: [] }),
+        });
+      } catch {
+        // Optional Express archive mirror
+      }
+
+      const merged = mergeImportedEntries(dataset, { meanings: [updatedMeaning], mcqs: [] });
+      onRefreshDataset({
+        ...merged,
+        hydratedMcqs: computeHydratedMcqs(merged, false),
+      });
+
+      setStatusMessage(
+        `${edited ? 'Edited & accepted' : 'Accepted'} correction for "${finalHeadword}" (${c.entry_id}) and updated the live dictionary.`
+      );
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to apply correction.');
+    } finally {
+      setCorrectionBusyId(null);
+    }
+  };
+
+  const handleRejectCorrection = async (c: WordCorrectionRecord) => {
+    if (!user || !user.email) return;
+    const draft = correctionDrafts[c.correction_id];
+    const adminComment = (draft?.adminComment ?? c.adminComment ?? '').trim().slice(0, 500);
+
+    setCorrectionBusyId(c.correction_id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await updateDoc(doc(db, 'word_corrections', c.correction_id), {
+        status: 'rejected',
+        adminComment,
+        reviewedByUid: user.uid,
+        reviewedByEmail: user.email,
+        updatedAt: serverTimestamp(),
+      });
+      setStatusMessage(`Rejected correction for "${c.word}" (${c.entry_id}).`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `word_corrections/${c.correction_id}`);
+    } finally {
+      setCorrectionBusyId(null);
+    }
+  };
+
+  const handleDeleteCorrection = async (c: WordCorrectionRecord) => {
+    if (!user) return;
+    setCorrectionBusyId(c.correction_id);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      await deleteDoc(doc(db, 'word_corrections', c.correction_id));
+      setStatusMessage(`Deleted correction record ${c.correction_id}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `word_corrections/${c.correction_id}`);
+    } finally {
+      setCorrectionBusyId(null);
+    }
+  };
+
   const handleDownloadArchive = (key: ExportArchiveKey) => {
     const file = generateExportFile(dataset, key);
     const blob = new Blob([file.content], { type: file.mimeType });
@@ -448,6 +749,28 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
   };
 
   const searchLower = sheetSearch.trim().toLowerCase();
+
+  const filteredCorrections = useMemo(() => {
+    return corrections.filter((c) => {
+      if (correctionFilter === 'pending' && c.status !== 'pending') return false;
+      if (
+        correctionFilter === 'accepted' &&
+        c.status !== 'accepted' &&
+        c.status !== 'edited_accepted'
+      ) {
+        return false;
+      }
+      if (correctionFilter === 'rejected' && c.status !== 'rejected') return false;
+      if (!searchLower) return true;
+      return (
+        c.word.includes(searchLower) ||
+        c.entry_id.toLowerCase().includes(searchLower) ||
+        c.submittedByEmail.toLowerCase().includes(searchLower) ||
+        c.suggestedMeaningEn.toLowerCase().includes(searchLower) ||
+        c.reason.toLowerCase().includes(searchLower)
+      );
+    });
+  }, [corrections, correctionFilter, searchLower]);
 
   const filteredMcqs = useMemo(() => {
     return dataset.hydratedMcqs.filter((q) => {
@@ -891,29 +1214,42 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
         )}
       </section>
 
-      {/* 6-Sheet Relational Inspector */}
+      {/* 6-Sheet Relational Inspector + User Word Corrections */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {(['Review', 'MCQs', 'Words', 'Meanings', 'Sentences', 'Explanations'] as SheetTab[]).map(
-              (tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  onClick={() => {
-                    setActiveSheet(tab);
-                    setRowLimit(40);
-                  }}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeSheet === tab
-                      ? 'bg-white text-slate-900 shadow-sm'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab}
-                </button>
-              )
-            )}
+            {(
+              [
+                'Corrections',
+                'Review',
+                'MCQs',
+                'Words',
+                'Meanings',
+                'Sentences',
+                'Explanations',
+              ] as SheetTab[]
+            ).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => {
+                  setActiveSheet(tab);
+                  setRowLimit(40);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeSheet === tab
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span>{tab === 'Corrections' ? 'Word Corrections' : tab}</span>
+                {tab === 'Corrections' && pendingCorrectionsCount > 0 && (
+                  <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
+                    {pendingCorrectionsCount}
+                  </span>
+                )}
+              </button>
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -931,6 +1267,25 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
                 className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
               />
             </div>
+
+            {activeSheet === 'Corrections' && (
+              <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                {(['pending', 'accepted', 'rejected', 'all'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setCorrectionFilter(st)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                      correctionFilter === st
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st === 'all' ? 'All' : st.charAt(0).toUpperCase() + st.slice(1)}
+                  </button>
+                ))}
+              </div>
+            )}
 
             {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
               <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
@@ -957,7 +1312,253 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
           </div>
         </div>
 
+        {activeSheet === 'Corrections' && (
+          <div className="space-y-4">
+            {statusMessage && (
+              <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+                {statusMessage}
+              </p>
+            )}
+            {errorMessage && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
+                {errorMessage}
+              </p>
+            )}
+
+            {filteredCorrections.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                No {correctionFilter === 'all' ? '' : `${correctionFilter} `}user word corrections
+                match your filter.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredCorrections.slice(0, rowLimit).map((c) => {
+                  const draft = correctionDrafts[c.correction_id] ?? {
+                    headword: c.suggestedHeadword,
+                    meaningEn: c.suggestedMeaningEn,
+                    meaningSa: c.suggestedMeaningSa,
+                    exampleSa: c.suggestedExampleSa,
+                    adminComment: c.adminComment ?? '',
+                  };
+                  const isBusy = correctionBusyId === c.correction_id;
+                  const isEdited =
+                    draft.headword.trim() !== c.suggestedHeadword ||
+                    draft.meaningEn.trim() !== c.suggestedMeaningEn ||
+                    draft.meaningSa.trim() !== c.suggestedMeaningSa ||
+                    draft.exampleSa.trim() !== c.suggestedExampleSa;
+
+                  return (
+                    <article
+                      key={c.correction_id}
+                      className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-sa text-lg font-semibold text-slate-900">
+                              {c.word}
+                            </span>
+                            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-600">
+                              {c.entry_id}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              {c.sourceName}
+                              {c.sourceRef ? ` (${c.sourceRef})` : ''}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600">
+                            Submitted by{' '}
+                            <span className="font-medium text-slate-800">{c.submittedByName}</span>{' '}
+                            ({c.submittedByEmail})
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {c.status === 'pending' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
+                              <Clock className="h-3.5 w-3.5" />
+                              Pending Review
+                            </span>
+                          ) : c.status === 'rejected' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-2.5 py-1 text-xs font-medium text-red-900">
+                              <XCircle className="h-3.5 w-3.5" />
+                              Rejected
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-900">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {c.status === 'edited_accepted' ? 'Edited & Accepted' : 'Accepted'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-slate-700">
+                        <span className="font-semibold text-slate-900">Contributor Reason: </span>
+                        {c.reason}
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                        {/* Original Entry */}
+                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                            Original Entry
+                          </p>
+                          <div className="space-y-1.5 text-xs">
+                            <div>
+                              <span className="text-slate-500">Headword: </span>
+                              <span className="font-sa font-medium text-slate-900">
+                                {c.originalHeadword}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">English Meaning: </span>
+                              <span className="text-slate-900">{c.originalMeaningEn}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Sanskrit Gloss: </span>
+                              <span className="font-sa text-slate-800">
+                                {c.originalMeaningSa || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Example: </span>
+                              <span className="font-sa text-slate-800">
+                                {c.originalExampleSa || '—'}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Admin-Editable Suggested Correction */}
+                        <div className="rounded-lg border border-blue-200 bg-blue-50/30 p-4 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E40AF] inline-flex items-center gap-1">
+                              <Edit3 className="h-3 w-3" />
+                              Suggested Correction (Editable Before Accepting)
+                            </p>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                Headword
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.headword}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'headword', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                Sanskrit Gloss
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.meaningSa}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'meaningSa', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-medium text-slate-700">
+                              English Meaning
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={draft.meaningEn}
+                              onChange={(e) =>
+                                updateDraftField(c.correction_id, 'meaningEn', e.target.value)
+                              }
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                            />
+                          </div>
+
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-medium text-slate-700">
+                              Example Sanskrit Sentence
+                            </label>
+                            <input
+                              type="text"
+                              value={draft.exampleSa}
+                              onChange={(e) =>
+                                updateDraftField(c.correction_id, 'exampleSa', e.target.value)
+                              }
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div className="flex-1 space-y-1">
+                          <label className="block text-[11px] font-medium text-slate-700">
+                            Admin Decision Note (optional, shown to contributor)
+                          </label>
+                          <input
+                            type="text"
+                            value={draft.adminComment}
+                            onChange={(e) =>
+                              updateDraftField(c.correction_id, 'adminComment', e.target.value)
+                            }
+                            placeholder="Optional note explaining acceptance, edits, or rejection…"
+                            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleAcceptCorrection(c)}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {isEdited ? 'Save Edits & Accept' : 'Accept Correction'}
+                          </button>
+
+                          {c.status !== 'rejected' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRejectCorrection(c)}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Reject
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteCorrection(c)}
+                            title="Delete correction record"
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Sheet Tables */}
+        {activeSheet !== 'Corrections' && (
         <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
           {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
             <table className="w-full text-left text-xs">
@@ -1137,8 +1738,11 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
             </table>
           )}
         </div>
+        )}
 
-        {(activeSheet === 'Review' || activeSheet === 'MCQs'
+        {(activeSheet === 'Corrections'
+          ? filteredCorrections.length > rowLimit
+          : activeSheet === 'Review' || activeSheet === 'MCQs'
           ? filteredMcqs.length > rowLimit
           : activeSheet === 'Words'
           ? filteredWords.length > rowLimit
