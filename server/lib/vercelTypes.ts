@@ -8,5 +8,6 @@ export interface VercelRequestLike {
 export interface VercelResponseLike {
   status: (statusCode: number) => VercelResponseLike;
   json: (body: unknown) => void;
+  send?: (body: unknown) => void;
   setHeader: (name: string, value: string) => void;
 }

@@ -3,11 +3,15 @@ import express, { NextFunction, Request, Response } from 'express';
 import { validateAndParseCsvImport } from './shared/csvParser.js';
 import type { VerificationStatus } from './shared/types.js';
 import {
+  ensureAdminArchivesInitialized,
+  getAdminExportArchive,
   getEditorialDataset,
   getHydratedMcqs,
   publishImportedEntries,
+  syncProcessedAdminArchives,
   updateVerificationStatus,
 } from './server/data/datasetStore.js';
+import { ALL_ARCHIVE_KEYS, type ExportArchiveKey } from './shared/datasetExporter.js';
 import {
   toGoogleSheetsCsvExportUrl,
   verifyAdminAuthorizationHeader,
@@ -178,6 +182,30 @@ async function startServer() {
     });
   });
 
+  // Admin-only processed dataset archive manifest, snapshot trigger, and 1-click file downloads
+  const VALID_EXPORT_KEYS = new Set<string>(ALL_ARCHIVE_KEYS);
+
+  app.get('/api/dataset/export', requireAdmin, (req: Request, res: Response) => {
+    const rawFile = typeof req.query.file === 'string' ? req.query.file.trim() : '';
+    if (!rawFile || rawFile === 'manifest') {
+      const manifest = syncProcessedAdminArchives();
+      return res.json(manifest);
+    }
+    if (!VALID_EXPORT_KEYS.has(rawFile)) {
+      return res.status(400).json({ error: 'Unknown archive file key.' });
+    }
+    const file = getAdminExportArchive(rawFile as ExportArchiveKey);
+    res.setHeader('Content-Type', file.mimeType);
+    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(file.content);
+  });
+
+  app.post('/api/dataset/snapshot', requireAdmin, (_req: Request, res: Response) => {
+    const manifest = syncProcessedAdminArchives();
+    return res.json(manifest);
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -195,6 +223,9 @@ async function startServer() {
 
   app.listen(PORT, HOST, () => {
     console.log(`Sandarbha server running at http://${HOST}:${PORT}`);
+    setTimeout(() => {
+      ensureAdminArchivesInitialized();
+    }, 50);
   });
 }
 

@@ -182,6 +182,66 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidAdminSnapshot(data, snapshotId) {
+      return data.keys().hasAll([
+          'snapshot_id',
+          'wordsCount',
+          'meaningsCount',
+          'sentencesCount',
+          'mcqsCount',
+          'verifiedMcqsCount',
+          'amarakoshaMeaningsCount',
+          'wordnetMeaningsCount',
+          'customMeaningsCount',
+          'savedByUid',
+          'savedByEmail',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'snapshot_id',
+          'wordsCount',
+          'meaningsCount',
+          'sentencesCount',
+          'mcqsCount',
+          'verifiedMcqsCount',
+          'amarakoshaMeaningsCount',
+          'wordnetMeaningsCount',
+          'customMeaningsCount',
+          'savedByUid',
+          'savedByEmail',
+          'note',
+          'createdAt'
+        ])
+        && data.snapshot_id is string
+        && data.snapshot_id == snapshotId
+        && data.snapshot_id.size() >= 1
+        && data.snapshot_id.size() <= 64
+        && data.snapshot_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.wordsCount is int && data.wordsCount >= 0
+        && data.meaningsCount is int && data.meaningsCount >= 0
+        && data.sentencesCount is int && data.sentencesCount >= 0
+        && data.mcqsCount is int && data.mcqsCount >= 0
+        && data.verifiedMcqsCount is int && data.verifiedMcqsCount >= 0
+        && data.amarakoshaMeaningsCount is int && data.amarakoshaMeaningsCount >= 0
+        && data.wordnetMeaningsCount is int && data.wordnetMeaningsCount >= 0
+        && data.customMeaningsCount is int && data.customMeaningsCount >= 0
+        && data.savedByUid is string
+        && data.savedByUid == request.auth.uid
+        && data.savedByUid.size() >= 1
+        && data.savedByUid.size() <= 128
+        && data.savedByUid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.savedByEmail is string
+        && data.savedByEmail.size() >= 3
+        && data.savedByEmail.size() <= 254
+        && data.savedByEmail.lower() in [
+          'tapasvyoma@gmail.com',
+          'tapas.vyoma@gmail.com',
+          'tapaskhanra1998@gmail.com'
+        ]
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && data.createdAt == request.time;
+    }
+
     // 4. Collection Rules
     match /users/{userId} {
       allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -243,6 +303,15 @@ service cloud.firestore {
         && isValidId(overrideId)
         && isValidEditorialOverride(incoming(), overrideId);
       allow delete: if isAdmin() && isValidId(overrideId);
+    }
+
+    match /admin_snapshots/{snapshotId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(snapshotId)
+        && isValidAdminSnapshot(incoming(), snapshotId);
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(snapshotId);
     }
   }
 }

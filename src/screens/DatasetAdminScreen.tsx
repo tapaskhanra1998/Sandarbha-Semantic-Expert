@@ -1,11 +1,22 @@
-import { useMemo, useState, type ChangeEvent } from 'react';
-import { doc, serverTimestamp, setDoc, writeBatch } from 'firebase/firestore';
+import { useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import {
+  collection,
+  doc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  writeBatch,
+} from 'firebase/firestore';
 import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  Database,
   Download,
   FileSpreadsheet,
+  Save,
   Search,
   Upload,
 } from 'lucide-react';
@@ -16,6 +27,11 @@ import {
   mergeImportedEntries,
   sanitizeOverrideDocId,
 } from '../../shared/data/defaultDataset.js';
+import {
+  buildAdminDatasetManifest,
+  generateExportFile,
+  type ExportArchiveKey,
+} from '../../shared/datasetExporter.js';
 import type {
   EditorialDataset,
   HydratedMcq,
@@ -35,6 +51,19 @@ type SheetTab = 'Words' | 'Meanings' | 'Sentences' | 'MCQs' | 'Explanations' | '
 const SAMPLE_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
 Q103,W007,शास्त्र,śāstra,शास्त्रम्,सङ्गीतशास्त्रं सप्तस्वराणां नियमं वर्णयति।,Musicology describes the rules of the seven musical notes.,Branch of systematic science/art,Iron sword,Tax,Gambling die,0,Foundational,Sanskrit WordNet,6421,सङ्गीत- … सप्तस्वराणां नियमम्,music + rules of seven notes,Compound सङ्गीतशास्त्रम् denoting a systematic discipline.,Combined with सङ्गीत (music) and rules of the seven notes it denotes the discipline of musicology.,pending`;
 
+interface SavedSnapshotMeta {
+  snapshot_id: string;
+  wordsCount: number;
+  meaningsCount: number;
+  mcqsCount: number;
+  verifiedMcqsCount: number;
+  amarakoshaMeaningsCount: number;
+  wordnetMeaningsCount: number;
+  customMeaningsCount: number;
+  savedByEmail: string;
+  note?: string;
+}
+
 export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminScreenProps) {
   const { user } = useAuth();
   const [activeSheet, setActiveSheet] = useState<SheetTab>('Review');
@@ -47,6 +76,9 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [savingSnapshot, setSavingSnapshot] = useState(false);
+  const [snapshots, setSnapshots] = useState<SavedSnapshotMeta[]>([]);
+  const [serverArchiveSaved, setServerArchiveSaved] = useState<boolean | null>(null);
 
   const getAuthHeaders = async (): Promise<Record<string, string>> => {
     const token = user ? await user.getIdToken() : '';
@@ -58,6 +90,125 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
 
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
   const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'pending').length;
+
+  const manifest = useMemo(() => buildAdminDatasetManifest(dataset), [dataset]);
+
+  useEffect(() => {
+    if (!user?.emailVerified) return;
+    let active = true;
+
+    async function loadAdminSnapshots() {
+      try {
+        const snap = await getDocs(query(collection(db, 'admin_snapshots'), limit(15)));
+        if (!active) return;
+        const rows: SavedSnapshotMeta[] = [];
+        snap.forEach((docSnap) => {
+          const d = docSnap.data();
+          if (d && d.snapshot_id) {
+            rows.push({
+              snapshot_id: String(d.snapshot_id),
+              wordsCount: Number(d.wordsCount ?? 0),
+              meaningsCount: Number(d.meaningsCount ?? 0),
+              mcqsCount: Number(d.mcqsCount ?? 0),
+              verifiedMcqsCount: Number(d.verifiedMcqsCount ?? 0),
+              amarakoshaMeaningsCount: Number(d.amarakoshaMeaningsCount ?? 0),
+              wordnetMeaningsCount: Number(d.wordnetMeaningsCount ?? 0),
+              customMeaningsCount: Number(d.customMeaningsCount ?? 0),
+              savedByEmail: String(d.savedByEmail ?? ''),
+              note: typeof d.note === 'string' ? d.note : undefined,
+            });
+          }
+        });
+        rows.sort((a, b) => b.snapshot_id.localeCompare(a.snapshot_id));
+        setSnapshots(rows);
+      } catch {
+        // Ignore if rules/collection not yet populated
+      }
+
+      try {
+        const headers = await getAuthHeaders();
+        const resp = await fetch('/api/dataset/export?file=manifest', { headers });
+        if (resp.ok && active) {
+          const data = (await resp.json()) as { savedToDisk?: boolean };
+          if (typeof data.savedToDisk === 'boolean') {
+            setServerArchiveSaved(data.savedToDisk);
+          }
+        }
+      } catch {
+        // Serverless / offline mode
+      }
+    }
+
+    void loadAdminSnapshots();
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const saveProcessedSnapshot = async (targetDataset: EditorialDataset, note: string) => {
+    if (!user || !user.email) return;
+    setSavingSnapshot(true);
+    try {
+      const m = buildAdminDatasetManifest(targetDataset);
+      const snapshotId = `SNAP_${Date.now()}`;
+      const record = {
+        snapshot_id: snapshotId,
+        wordsCount: m.wordsCount,
+        meaningsCount: m.meaningsCount,
+        sentencesCount: m.sentencesCount,
+        mcqsCount: m.mcqsCount,
+        verifiedMcqsCount: m.verifiedMcqsCount,
+        amarakoshaMeaningsCount: m.amarakoshaMeaningsCount,
+        wordnetMeaningsCount: m.wordnetMeaningsCount,
+        customMeaningsCount: m.customMeaningsCount,
+        savedByUid: user.uid,
+        savedByEmail: user.email,
+        note: note.slice(0, 300),
+        createdAt: serverTimestamp(),
+      };
+
+      try {
+        await setDoc(doc(db, 'admin_snapshots', snapshotId), record);
+        setSnapshots((prev) => [
+          {
+            snapshot_id: snapshotId,
+            wordsCount: m.wordsCount,
+            meaningsCount: m.meaningsCount,
+            mcqsCount: m.mcqsCount,
+            verifiedMcqsCount: m.verifiedMcqsCount,
+            amarakoshaMeaningsCount: m.amarakoshaMeaningsCount,
+            wordnetMeaningsCount: m.wordnetMeaningsCount,
+            customMeaningsCount: m.customMeaningsCount,
+            savedByEmail: user.email ?? '',
+            note,
+          },
+          ...prev,
+        ]);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `admin_snapshots/${snapshotId}`);
+      }
+
+      try {
+        const headers = await getAuthHeaders();
+        const resp = await fetch('/api/dataset/snapshot', { method: 'POST', headers });
+        if (resp.ok) {
+          const data = (await resp.json()) as { savedToDisk?: boolean };
+          setServerArchiveSaved(Boolean(data.savedToDisk));
+        }
+      } catch {
+        // Optional on read-only serverless hosting
+      }
+
+      setStatusMessage(
+        `Saved processed dataset snapshot (${m.wordsCount.toLocaleString()} words, ${m.meaningsCount.toLocaleString()} meanings, ${m.mcqsCount.toLocaleString()} MCQs) for admin access.`
+      );
+      setErrorMessage(null);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to save processed snapshot.');
+    } finally {
+      setSavingSnapshot(false);
+    }
+  };
 
   const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -221,7 +372,13 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
         ...merged,
         hydratedMcqs: computeHydratedMcqs(merged, false),
       });
-      setStatusMessage(`Published ${validation.validRows} entries to the editorial dataset.`);
+      await saveProcessedSnapshot(
+        merged,
+        `Auto-saved after publishing ${validation.validRows} imported entries.`
+      );
+      setStatusMessage(
+        `Published ${validation.validRows} entries and updated saved admin dataset archives.`
+      );
       setValidation(null);
       setCsvText('');
     } catch (err) {
@@ -278,14 +435,16 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
     }
   };
 
-  const handleDownloadJson = () => {
-    const blob = new Blob([JSON.stringify(dataset, null, 2)], { type: 'application/json' });
+  const handleDownloadArchive = (key: ExportArchiveKey) => {
+    const file = generateExportFile(dataset, key);
+    const blob = new Blob([file.content], { type: file.mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sandarbha-editorial-dataset.json';
+    a.download = file.filename;
     a.click();
     URL.revokeObjectURL(url);
+    setStatusMessage(`Downloaded "${file.filename}" (${file.rowCount.toLocaleString()} records).`);
   };
 
   const searchLower = sheetSearch.trim().toLowerCase();
@@ -360,14 +519,27 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleDownloadJson}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export Dataset JSON
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={savingSnapshot}
+            onClick={() =>
+              void saveProcessedSnapshot(dataset, 'Manual admin processed archive snapshot.')
+            }
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {savingSnapshot ? 'Saving Snapshot…' : 'Save Processed Snapshot'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDownloadArchive('full_json')}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Download Full JSON
+          </button>
+        </div>
       </div>
 
       {/* Editorial Status Summary */}
@@ -375,26 +547,157 @@ export function DatasetAdminScreen({ dataset, onRefreshDataset }: DatasetAdminSc
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Words Sheet</p>
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
-            {dataset.words.length}
+            {dataset.words.length.toLocaleString()}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Meanings Sheet</p>
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
-            {dataset.meanings.length}
+            {dataset.meanings.length.toLocaleString()}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Verified Quiz MCQs</p>
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-emerald-700">
-            {verifiedMcqCount}
+            {verifiedMcqCount.toLocaleString()}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
           <p className="text-xs text-slate-500">Pending Review</p>
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-amber-700">
-            {pendingMcqCount}
+            {pendingMcqCount.toLocaleString()}
           </p>
+        </div>
+      </section>
+
+      {/* Admin-Only Saved Processed Dataset & 1-Click Whole-File Downloads */}
+      <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5">
+            <Database className="mt-0.5 h-5 w-5 text-[#1E40AF] shrink-0" />
+            <div>
+              <h2 className="font-display text-lg font-semibold text-slate-900">
+                Processed Datasets &amp; One-Click Whole-File Downloads (Admin Only)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Download the complete processed CSV (Excel-ready UTF-8) or JSON file for each
+                dictionary source and relational sheet in one click.
+                {serverArchiveSaved === true && (
+                  <span className="ml-1 font-medium text-emerald-700">
+                    Server archive synced in server/runtime-data/admin-archives/.
+                  </span>
+                )}
+              </p>
+            </div>
+          </div>
+          {snapshots.length > 0 && (
+            <span className="font-mono-tabular text-[11px] text-slate-500 shrink-0">
+              Latest snapshot: {snapshots[0].snapshot_id} ({snapshots[0].savedByEmail})
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {(
+            [
+              {
+                title: 'Words Headword Index',
+                count: `${manifest.wordsCount.toLocaleString()} words`,
+                desc: 'All unique canonical Sanskrit stems, IAST, and grammar notes.',
+                csvKey: 'words_csv' as ExportArchiveKey,
+                jsonKey: 'words_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Meanings / Senses Lexicon',
+                count: `${manifest.meaningsCount.toLocaleString()} senses`,
+                desc: 'Every source-cited meaning across Amarakosha, WordNet, and imports.',
+                csvKey: 'meanings_csv' as ExportArchiveKey,
+                jsonKey: 'meanings_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Contextual Sentences',
+                count: `${manifest.sentencesCount.toLocaleString()} sentences`,
+                desc: 'Sanskrit context sentences with English translations and clue notes.',
+                csvKey: 'sentences_csv' as ExportArchiveKey,
+                jsonKey: 'sentences_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Context Detective MCQs',
+                count: `${manifest.mcqsCount.toLocaleString()} MCQs (${manifest.verifiedMcqsCount.toLocaleString()} verified)`,
+                desc: 'Full question bank with 4 options, difficulty, and verification flags.',
+                csvKey: 'mcqs_csv' as ExportArchiveKey,
+                jsonKey: 'mcqs_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Linguistic Explanations',
+                count: `${manifest.explanationsCount.toLocaleString()} analyses`,
+                desc: 'Collocation clues, grammar rules, and option-by-option rationales.',
+                csvKey: 'explanations_csv' as ExportArchiveKey,
+                jsonKey: 'explanations_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Editorial Review Log',
+                count: `${manifest.reviewsCount.toLocaleString()} reviews`,
+                desc: 'Reviewer verification audit trail and editorial notes.',
+                csvKey: 'reviews_csv' as ExportArchiveKey,
+                jsonKey: 'reviews_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Amarakosha Processed Corpus',
+                count: `${manifest.amarakoshaMeaningsCount.toLocaleString()} senses · ${manifest.amarakoshaMcqsCount.toLocaleString()} MCQs`,
+                desc: 'Devanagari-converted Amarakosha entries with Kanda.Varga.Verse citations.',
+                csvKey: 'amarakosha_csv' as ExportArchiveKey,
+                jsonKey: 'amarakosha_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Sanskrit WordNet Processed Corpus',
+                count: `${manifest.wordnetMeaningsCount.toLocaleString()} senses · ${manifest.wordnetMcqsCount.toLocaleString()} MCQs`,
+                desc: 'Deduplicated Sanskrit WordNet polysemous senses and synset MCQs.',
+                csvKey: 'wordnet_csv' as ExportArchiveKey,
+                jsonKey: 'wordnet_json' as ExportArchiveKey,
+              },
+              {
+                title: 'Custom / Imported Koshas',
+                count: `${manifest.customMeaningsCount.toLocaleString()} senses · ${manifest.customMcqsCount.toLocaleString()} MCQs`,
+                desc: 'Additional dictionaries and editorial sheets imported by admins.',
+                csvKey: 'custom_csv' as ExportArchiveKey,
+                jsonKey: 'custom_json' as ExportArchiveKey,
+              },
+            ] as const
+          ).map((card) => (
+            <div
+              key={card.title}
+              className="flex flex-col justify-between rounded-lg border border-slate-200 bg-[#F8FAFC] p-4 space-y-3"
+            >
+              <div className="space-y-1">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-slate-900">{card.title}</h3>
+                </div>
+                <p className="font-mono-tabular text-xs font-medium text-[#1E40AF]">
+                  {card.count}
+                </p>
+                <p className="text-xs leading-relaxed text-slate-600">{card.desc}</p>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadArchive(card.csvKey)}
+                  className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#1E40AF]" />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadArchive(card.jsonKey)}
+                  className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 text-slate-600" />
+                  JSON
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       </section>
 

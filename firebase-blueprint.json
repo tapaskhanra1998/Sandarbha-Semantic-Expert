@@ -177,6 +177,61 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "AdminDatasetSnapshot": {
+      "title": "AdminDatasetSnapshot",
+      "description": "Admin-only saved snapshot record of the processed multi-source dataset.",
+      "type": "object",
+      "properties": {
+        "snapshot_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "wordsCount": { "type": "integer" },
+        "meaningsCount": { "type": "integer" },
+        "sentencesCount": { "type": "integer" },
+        "mcqsCount": { "type": "integer" },
+        "verifiedMcqsCount": { "type": "integer" },
+        "amarakoshaMeaningsCount": { "type": "integer" },
+        "wordnetMeaningsCount": { "type": "integer" },
+        "customMeaningsCount": { "type": "integer" },
+        "savedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "savedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "wordsCount",
+        "meaningsCount",
+        "sentencesCount",
+        "mcqsCount",
+        "verifiedMcqsCount",
+        "amarakoshaMeaningsCount",
+        "wordnetMeaningsCount",
+        "customMeaningsCount",
+        "savedByUid",
+        "savedByEmail",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -195,6 +250,10 @@
     "/editorial_overrides/{overrideId}": {
       "schema": { "$ref": "#/entities/EditorialOverride" },
       "description": "Shared editorial overrides and newly published entries. Public read allowed only for verified items; writes restricted strictly to verified admins."
+    },
+    "/admin_snapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/AdminDatasetSnapshot" },
+      "description": "Admin-only processed dataset snapshot logs and file archive manifests."
     }
   }
 }
