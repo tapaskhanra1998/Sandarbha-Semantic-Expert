@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle, Compass, Search } from 'lucide-react';
 import type { HydratedMcq, WordRecord } from '../../shared/types.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
+import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
 
 interface LearnByContextScreenProps {
   words: WordRecord[];
@@ -159,13 +160,33 @@ export function LearnByContextScreen({
             </div>
 
             <div className="space-y-3 border-y border-slate-200 py-5 sm:py-6">
-              <p className="text-xs font-medium text-slate-500">
-                Highlighted Target Word:{' '}
-                <span className="font-sa font-semibold text-[#1E40AF]">
-                  {activeItem.target_word}
-                </span>{' '}
-                (from <span className="font-sa">{activeItem.word}</span>)
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-medium text-slate-500">
+                  Highlighted Target Word:{' '}
+                  <span className="font-sa font-semibold text-[#1E40AF]">
+                    {activeItem.target_word}
+                  </span>{' '}
+                  (from <span className="font-sa">{activeItem.word}</span>)
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <PronounceButton
+                    speechKey={`learn-word-${activeItem.mcq_id}`}
+                    text={activeItem.target_word || activeItem.word}
+                    transliteration={activeWord?.transliteration}
+                    label="Listen Word"
+                    size="sm"
+                    variant="primary"
+                  />
+                  <PronounceButton
+                    speechKey={`learn-sent-${activeItem.mcq_id}`}
+                    text={activeItem.sentence_sa}
+                    label="Listen Sentence"
+                    size="sm"
+                    variant="subtle"
+                  />
+                  <VoiceSettingsControl compact />
+                </div>
+              </div>
               <p className="text-xl leading-relaxed text-slate-900 sm:text-[26px]">
                 <SentenceHighlight
                   sentence={activeItem.sentence_sa}

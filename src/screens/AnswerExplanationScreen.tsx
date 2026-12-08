@@ -1,6 +1,7 @@
 import { ArrowRight, CheckCircle2, Compass, LineChart, RotateCcw, XCircle } from 'lucide-react';
 import type { HydratedMcq } from '../../shared/types.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
+import { PronounceButton } from '../components/PronounceButton.js';
 
 interface AnswerExplanationScreenProps {
   mcq: HydratedMcq | null;
@@ -95,10 +96,29 @@ export function AnswerExplanationScreen({
 
       {/* Sentence & Linguistic Reasoning */}
       <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">
-        <div className="space-y-2 border-b border-slate-200 pb-5">
-          <p className="text-xl leading-relaxed text-slate-900 sm:text-2xl">
-            <SentenceHighlight sentence={mcq.sentence_sa} target={mcq.target_word} />
-          </p>
+        <div className="space-y-3 border-b border-slate-200 pb-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <p className="text-xl leading-relaxed text-slate-900 sm:text-2xl flex-1">
+              <SentenceHighlight sentence={mcq.sentence_sa} target={mcq.target_word} />
+            </p>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <PronounceButton
+                speechKey={`exp-word-${mcq.mcq_id}`}
+                text={mcq.target_word || mcq.word}
+                transliteration={mcq.transliteration}
+                label="Pronounce Word"
+                size="sm"
+                variant="primary"
+              />
+              <PronounceButton
+                speechKey={`exp-sent-${mcq.mcq_id}`}
+                text={mcq.sentence_sa}
+                label="Listen Sentence"
+                size="sm"
+                variant="subtle"
+              />
+            </div>
+          </div>
           <p className="text-sm text-slate-600">{mcq.translation_en}</p>
         </div>
 

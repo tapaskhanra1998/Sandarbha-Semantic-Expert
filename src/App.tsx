@@ -35,6 +35,7 @@ import type { QuizSessionConfig, ScreenId } from './types/app.js';
 import { db, handleFirestoreError, OperationType } from './firebase.js';
 import { useAuth } from './contexts/AuthContext.js';
 import { Navbar } from './components/Navbar.js';
+import { SpeechErrorBanner } from './components/PronounceButton.js';
 import { HomeScreen } from './screens/HomeScreen.js';
 import { WordExplorerScreen } from './screens/WordExplorerScreen.js';
 import { LearnByContextScreen } from './screens/LearnByContextScreen.js';
@@ -43,6 +44,7 @@ import { AnswerExplanationScreen } from './screens/AnswerExplanationScreen.js';
 import { LearningProgressScreen } from './screens/LearningProgressScreen.js';
 import { DatasetAdminScreen } from './screens/DatasetAdminScreen.js';
 import { buildQuizDeck } from './utils/quizDeck.js';
+import { initSpeechSupport, stopSpeech } from './utils/sanskritSpeech.js';
 
 const GUEST_PROGRESS_KEY = 'sandarbha_guest_progress_v1';
 
@@ -89,6 +91,11 @@ export function App() {
   } | null>(null);
 
   const [attempts, setAttempts] = useState<LearnerAttempt[]>(() => readGuestAttempts());
+
+  useEffect(() => {
+    initSpeechSupport();
+    return () => stopSpeech();
+  }, []);
 
   // Sync WordNet + Amarakosha polysemous bundles + /api/dataset + Firestore editorial_overrides
   useEffect(() => {
@@ -304,6 +311,7 @@ export function App() {
   };
 
   const navigateTo = (screen: ScreenId) => {
+    stopSpeech();
     setActiveScreen(screen);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -330,6 +338,7 @@ export function App() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col">
       <Navbar activeScreen={activeScreen} onNavigate={navigateTo} />
+      <SpeechErrorBanner />
 
       {authError && (
         <div className="mx-auto mt-4 w-full max-w-[1200px] px-4 sm:px-6">

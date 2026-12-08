@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { BookOpen, CheckCircle2, Clock, ExternalLink, HelpCircle, Search } from 'lucide-react';
 import type { HydratedMcq, MeaningRecord, SourceName, WordRecord } from '../../shared/types.js';
+import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
 
 interface WordExplorerScreenProps {
   words: WordRecord[];
@@ -262,7 +263,7 @@ export function WordExplorerScreen({
               <div className="rounded-lg border border-slate-200 bg-white p-5 sm:p-6">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1.5">
-                    <div className="flex items-baseline gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <h2 className="font-sa text-3xl font-semibold text-slate-900">
                         {activeWord.word}
                       </h2>
@@ -272,6 +273,14 @@ export function WordExplorerScreen({
                       <span className="font-mono-tabular text-xs text-slate-400">
                         {activeWord.word_id}
                       </span>
+                      <PronounceButton
+                        speechKey={`explorer-word-${activeWord.word_id}`}
+                        text={activeWord.word}
+                        transliteration={activeWord.transliteration}
+                        label="Listen (Indic)"
+                        size="md"
+                        variant="primary"
+                      />
                     </div>
                     <p className="text-xs font-medium text-slate-500">{activeWord.grammar_note}</p>
                     <p className="pt-1 text-sm leading-relaxed text-slate-700">
@@ -319,9 +328,12 @@ export function WordExplorerScreen({
                       </button>
                     ))}
                   </div>
-                  <span className="font-mono-tabular text-xs text-slate-500">
-                    Showing {activeMeanings.length} entries
-                  </span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <VoiceSettingsControl />
+                    <span className="font-mono-tabular text-xs text-slate-500">
+                      Showing {activeMeanings.length} entries
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -381,10 +393,16 @@ export function WordExplorerScreen({
                       </div>
 
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-baseline">
-                        <div className="sm:col-span-3">
+                        <div className="sm:col-span-3 flex items-center gap-2">
                           <span className="font-sa text-lg font-semibold text-slate-900">
                             {entry.headword}
                           </span>
+                          <PronounceButton
+                            speechKey={`explorer-head-${entry.entry_id}`}
+                            text={entry.headword}
+                            size="sm"
+                            variant="subtle"
+                          />
                         </div>
                         <div className="sm:col-span-9 space-y-1">
                           <p className="text-sm font-medium text-slate-900">{entry.meaning_en}</p>
@@ -392,12 +410,20 @@ export function WordExplorerScreen({
                             <p className="font-sa text-sm text-slate-600">{entry.meaning_sa}</p>
                           )}
                           {entry.example_sa && (
-                            <p className="pt-1 font-sa text-sm text-slate-700">
-                              <span className="font-sans text-xs font-medium text-slate-500 mr-2">
-                                Example:
-                              </span>
-                              {entry.example_sa}
-                            </p>
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <p className="font-sa text-sm text-slate-700">
+                                <span className="font-sans text-xs font-medium text-slate-500 mr-2">
+                                  Example:
+                                </span>
+                                {entry.example_sa}
+                              </p>
+                              <PronounceButton
+                                speechKey={`explorer-ex-${entry.entry_id}`}
+                                text={entry.example_sa}
+                                size="sm"
+                                variant="subtle"
+                              />
+                            </div>
                           )}
                         </div>
                       </div>

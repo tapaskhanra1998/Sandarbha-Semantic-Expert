@@ -13,6 +13,7 @@ import {
 import type { HydratedMcq, LearnerAttempt, MeaningRecord, WordRecord } from '../../shared/types.js';
 import type { QuizSessionConfig, ScreenId } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
+import { PronounceButton } from '../components/PronounceButton.js';
 
 interface HomeScreenProps {
   words: WordRecord[];
@@ -187,13 +188,31 @@ export function HomeScreen({
                 <span className="font-mono-tabular">Amarakosha 2.8.17</span>
               </div>
               <div className="space-y-2 border-y border-slate-200 py-4">
-                <p className="font-sa text-lg sm:text-xl font-medium text-slate-900">
-                  सैनिकानां{' '}
-                  <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
-                    बलं
-                  </span>{' '}
-                  विशालम् अस्ति।
-                </p>
+                <div className="flex items-start justify-between gap-2">
+                  <p className="font-sa text-lg sm:text-xl font-medium text-slate-900">
+                    सैनिकानां{' '}
+                    <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
+                      बलं
+                    </span>{' '}
+                    विशालम् अस्ति।
+                  </p>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <PronounceButton
+                      speechKey="home-featured-word"
+                      text="बलम्"
+                      transliteration="balam"
+                      label="Listen बलम्"
+                      size="sm"
+                      variant="primary"
+                    />
+                    <PronounceButton
+                      speechKey="home-featured-sent"
+                      text="सैनिकानां बलं विशालम् अस्ति।"
+                      size="sm"
+                      variant="subtle"
+                    />
+                  </div>
+                </div>
                 <p className="text-sm text-slate-600">The soldiers&apos; army is large.</p>
               </div>
               <div className="space-y-1.5 text-sm text-slate-700">
@@ -291,10 +310,10 @@ export function HomeScreen({
         {guideOpen && (
           <div className="mt-4 grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-[#1E40AF]">01. Explore a Word</p>
+              <p className="text-xs font-semibold text-[#1E40AF]">01. Explore &amp; Listen</p>
               <p className="text-xs leading-relaxed text-slate-600">
-                Search any Devanagari or IAST headword to compare its Amarakosha and Sanskrit
-                WordNet senses.
+                Search any Devanagari or IAST headword, listen in Indic accent, and compare
+                Amarakosha and Sanskrit WordNet senses.
               </p>
             </div>
             <div className="space-y-1">

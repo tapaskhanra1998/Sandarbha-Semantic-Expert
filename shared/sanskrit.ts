@@ -451,3 +451,139 @@ export function sharesMeaningToken(a: string, b: string): boolean {
   }
   return false;
 }
+
+const PHONETIC_VOWELS: Record<string, string> = {
+  अ: 'a',
+  आ: 'aa',
+  इ: 'i',
+  ई: 'ee',
+  उ: 'u',
+  ऊ: 'oo',
+  ऋ: 'ri',
+  ॠ: 'ree',
+  ऌ: 'lri',
+  ॡ: 'lree',
+  ए: 'e',
+  ऐ: 'ai',
+  ओ: 'o',
+  औ: 'au',
+};
+
+const PHONETIC_MATRAS: Record<string, string> = {
+  'ा': 'aa',
+  'ि': 'i',
+  'ी': 'ee',
+  'ु': 'u',
+  'ू': 'oo',
+  'ृ': 'ri',
+  'ॄ': 'ree',
+  'ॢ': 'lri',
+  'ॣ': 'lree',
+  'े': 'e',
+  'ै': 'ai',
+  'ो': 'o',
+  'ौ': 'au',
+};
+
+const PHONETIC_CONSONANTS: Record<string, string> = {
+  क: 'k',
+  ख: 'kh',
+  ग: 'g',
+  घ: 'gh',
+  ङ: 'ng',
+  च: 'ch',
+  छ: 'chh',
+  ज: 'j',
+  झ: 'jh',
+  ञ: 'ny',
+  ट: 't',
+  ठ: 'th',
+  ड: 'd',
+  ढ: 'dh',
+  ण: 'n',
+  त: 't',
+  थ: 'th',
+  द: 'd',
+  ध: 'dh',
+  न: 'n',
+  प: 'p',
+  फ: 'ph',
+  ब: 'b',
+  भ: 'bh',
+  म: 'm',
+  य: 'y',
+  र: 'r',
+  ल: 'l',
+  व: 'v',
+  श: 'sh',
+  ष: 'sh',
+  स: 's',
+  ह: 'h',
+  ळ: 'l',
+  क़: 'q',
+  ख़: 'kh',
+  ग़: 'gh',
+  ज़: 'z',
+  ड़: 'r',
+  ढ़: 'rh',
+  फ़: 'f',
+  य़: 'y',
+};
+
+export function prepareSanskritForIndicTts(text: string): string {
+  return text
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/॥/g, '. ')
+    .replace(/।/g, ', ')
+    .replace(/ऽ/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Converts Devanagari Sanskrit text into readable Indian-English phonetic
+ * spelling so en-IN / fallback voices articulate Sanskrit vowels and visargas
+ * clearly when native sa-IN / hi-IN voices are unavailable.
+ */
+export function devanagariToIndicPhonetic(text: string): string {
+  const cleaned = prepareSanskritForIndicTts(text);
+  const chars = Array.from(cleaned);
+  let out = '';
+
+  for (let i = 0; i < chars.length; i++) {
+    const ch = chars[i];
+    const next = chars[i + 1];
+
+    if (PHONETIC_CONSONANTS[ch]) {
+      out += PHONETIC_CONSONANTS[ch];
+      if (next === VIRAMA) {
+        i++;
+      } else if (next && PHONETIC_MATRAS[next]) {
+        out += PHONETIC_MATRAS[next];
+        i++;
+      } else {
+        out += 'a';
+      }
+    } else if (PHONETIC_VOWELS[ch]) {
+      out += PHONETIC_VOWELS[ch];
+    } else if (PHONETIC_MATRAS[ch]) {
+      out += PHONETIC_MATRAS[ch];
+    } else if (ch === 'ं') {
+      out += 'm';
+    } else if (ch === 'ँ') {
+      out += 'n';
+    } else if (ch === 'ः') {
+      out += 'ha';
+    } else if (ch === 'ॐ') {
+      out += 'om';
+    } else if (ch === VIRAMA) {
+      // skip
+    } else {
+      out += ch;
+    }
+  }
+
+  return out.replace(/\s+/g, ' ').trim();
+}
+

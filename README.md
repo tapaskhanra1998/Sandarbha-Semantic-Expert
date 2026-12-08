@@ -11,6 +11,7 @@ Sandarbha is an interactive web application designed to teach learners how surro
 ## Key Features
 
 - **Sanskrit Word Explorer**: Search and browse 8,500+ polysemous Sanskrit headwords across 27,000+ lexical senses from **Amarakosha** (with Kāṇḍa.Varga.Verse citations & ślokas) and **Sanskrit WordNet** (with verified synset IDs).
+- **Indic Voice Pronunciation**: Listen to any Sanskrit headword, citation form, or example sentence in authentic Indic accent (`sa-IN` / `hi-IN` / `en-IN` offline device voice or server-side Gemini HD Indic TTS when `GEMINI_API_KEY` is configured), with `1×` and `0.75× Slow` learner speed controls.
 - **Learn by Context**: Inspect real Sanskrit sentences and verses with highlighted target words, translations, collocation clues, and morphological/grammatical explanations before taking quizzes.
 - **Context Detective Quiz**: Interactive sentence-based MCQs (`Demo 10`, `All Verified MCQs`, `Difficult Words`, or `Filter by Word`) with toggleable English translation/clues and strict cross-source deduplication so questions never repeat across dictionaries.
 - **Answer Explanation**: Detailed linguistic breakdown explaining why the correct sense fits the sentence and why each competing option is unsuitable.
@@ -40,18 +41,18 @@ Sandarbha is an interactive web application designed to teach learners how surro
 ## Project Structure
 
 ```text
-├── api/                     # Vercel serverless API endpoints (/api/dataset, /api/mcqs, etc.)
+├── api/                     # Vercel serverless API endpoints (/api/dataset, /api/mcqs, /api/tts, etc.)
 ├── public/
 │   ├── assets/              # Seed CSV, WordNet TSV, and Amarakosha SLP1 source files
 │   └── data/                # Compact WordNet & Amarakosha polysemous JSON bundles
 ├── scripts/                 # Lexicon ingestion scripts (ingest-wordnet.ts, ingest-amarakosha.ts)
-├── server/                  # Express data store and Firebase Admin token verification helpers
-├── shared/                  # Shared types, SLP1/Devanagari helpers, deduplication, and dataset loaders
+├── server/                  # Express data store, Gemini Indic TTS helper, and Firebase Admin verification
+├── shared/                  # Shared types, SLP1/Devanagari & phonetic helpers, deduplication, and loaders
 ├── src/
-│   ├── components/          # Navbar (desktop + mobile bottom bar), SentenceHighlight, ErrorBoundary
+│   ├── components/          # Navbar, PronounceButton (Indic voice), SentenceHighlight, ErrorBoundary
 │   ├── contexts/            # Firebase Auth context & Google Sign-In state
 │   ├── screens/             # 7 core screens (Home, Word Explorer, Learn, Quiz, Explanation, Progress, Admin)
-│   └── utils/               # Quiz deck builder & difficult-word selectors
+│   └── utils/               # Indic speech engine (sanskritSpeech.ts) & quiz deck builder
 ├── firestore.rules          # Hardened Firestore security rules
 ├── firebase-blueprint.json  # Firestore data model schema
 ├── server.ts                # Local & Node production Express server (port 3000)

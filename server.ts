@@ -12,6 +12,11 @@ import {
   toGoogleSheetsCsvExportUrl,
   verifyAdminAuthorizationHeader,
 } from './server/lib/adminAuth.js';
+import {
+  GEMINI_TTS_MODEL,
+  isGeminiTtsConfigured,
+  synthesizeIndicSanskritSpeech,
+} from './server/lib/geminiTts.js';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
@@ -30,6 +35,35 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ status: 'ok' });
+  });
+
+  app.get('/api/tts', (_req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      configured: isGeminiTtsConfigured(),
+      model: GEMINI_TTS_MODEL,
+    });
+  });
+
+  app.post('/api/tts', async (req: Request, res: Response) => {
+    const result = await synthesizeIndicSanskritSpeech({
+      text: typeof req.body?.text === 'string' ? req.body.text : '',
+      transliteration:
+        typeof req.body?.transliteration === 'string' ? req.body.transliteration : undefined,
+      slow: Boolean(req.body?.slow),
+      voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined,
+    });
+
+    if (!result.ok) {
+      return res.status(result.status).json({ error: result.error });
+    }
+
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.json({
+      audioBase64: result.audioBase64,
+      mimeType: result.mimeType,
+      voice: result.voice,
+    });
   });
 
   // Public read-only endpoints for Words, Meanings, Sentences, and Verified MCQs

@@ -1,0 +1,42 @@
+import {
+  GEMINI_TTS_MODEL,
+  isGeminiTtsConfigured,
+  synthesizeIndicSanskritSpeech,
+} from '../server/lib/geminiTts.js';
+import type { VercelRequestLike, VercelResponseLike } from '../server/lib/vercelTypes.js';
+
+export default async function handler(req: VercelRequestLike, res: VercelResponseLike) {
+  if (req.method === 'GET') {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({
+      configured: isGeminiTtsConfigured(),
+      model: GEMINI_TTS_MODEL,
+    });
+    return;
+  }
+
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
+
+  const body = req.body ?? {};
+  const result = await synthesizeIndicSanskritSpeech({
+    text: typeof body.text === 'string' ? body.text : '',
+    transliteration: typeof body.transliteration === 'string' ? body.transliteration : undefined,
+    slow: Boolean(body.slow),
+    voice: typeof body.voice === 'string' ? body.voice : undefined,
+  });
+
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error });
+    return;
+  }
+
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.status(200).json({
+    audioBase64: result.audioBase64,
+    mimeType: result.mimeType,
+    voice: result.voice,
+  });
+}

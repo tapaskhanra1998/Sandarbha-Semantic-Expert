@@ -3,6 +3,7 @@ import { CheckCircle2, Eye, EyeOff, RotateCcw, Search } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
 import type { QuizSessionConfig } from '../types/app.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
+import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
 
 import { buildQuizDeck, getDifficultWordIds } from '../utils/quizDeck.js';
 
@@ -210,22 +211,34 @@ export function ContextDetectiveScreen({
             <p className="text-sm italic text-slate-400">Translation hidden for self-challenge.</p>
           )}
 
-          <div className="flex flex-wrap items-center gap-4 pt-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setShowTranslation((v) => !v)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
-            >
-              {showTranslation ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              {showTranslation ? 'Hide Translation' : 'Show Translation'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowClueHint((v) => !v)}
-              className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-[#1E40AF] hover:underline cursor-pointer"
-            >
-              {showClueHint ? 'Hide Context Hint' : 'Show Context Clue Hint'}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => setShowTranslation((v) => !v)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-slate-600 hover:text-slate-900 cursor-pointer"
+              >
+                {showTranslation ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                {showTranslation ? 'Hide Translation' : 'Show Translation'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowClueHint((v) => !v)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 font-medium text-[#1E40AF] hover:underline cursor-pointer"
+              >
+                {showClueHint ? 'Hide Context Hint' : 'Show Context Clue Hint'}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <PronounceButton
+                speechKey={`quiz-sent-${activeMcq.mcq_id}`}
+                text={activeMcq.sentence_sa}
+                label="Listen Sentence"
+                size="sm"
+                variant="subtle"
+              />
+              <VoiceSettingsControl compact />
+            </div>
           </div>
 
           {showClueHint && (
@@ -239,10 +252,20 @@ export function ContextDetectiveScreen({
 
         {/* Question Prompt & Options */}
         <div className="space-y-4">
-          <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900">
-            What does <span className="font-sa text-[#1E40AF]">{activeMcq.target_word}</span> mean
-            in this sentence?
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900">
+              What does <span className="font-sa text-[#1E40AF]">{activeMcq.target_word}</span> mean
+              in this sentence?
+            </h2>
+            <PronounceButton
+              speechKey={`quiz-word-${activeMcq.mcq_id}`}
+              text={activeMcq.target_word}
+              transliteration={activeMcq.transliteration}
+              label="Pronounce Word"
+              size="sm"
+              variant="primary"
+            />
+          </div>
 
           <div className="space-y-2.5" role="radiogroup" aria-label="Meaning options">
             {activeMcq.options.map((opt, idx) => {
