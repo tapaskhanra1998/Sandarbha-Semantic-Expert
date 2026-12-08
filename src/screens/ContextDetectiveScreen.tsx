@@ -1,9 +1,19 @@
-import { useMemo, useState } from 'react';
-import { CheckCircle2, Eye, EyeOff, RotateCcw, Search } from 'lucide-react';
-import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
+import { useEffect, useMemo, useState } from 'react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { CheckCircle2, Edit3, Eye, EyeOff, RotateCcw, Search } from 'lucide-react';
+import type {
+  HydratedMcq,
+  LearnerAttempt,
+  WordCorrectionRecord,
+  WordRecord,
+} from '../../shared/types.js';
 import type { QuizSessionConfig } from '../types/app.js';
+import { useAuth } from '../contexts/AuthContext.js';
+import { db } from '../firebase.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
 import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
+import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
+import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 import { buildQuizDeck, getDifficultWordIds } from '../utils/quizDeck.js';
 
@@ -28,10 +38,60 @@ export function ContextDetectiveScreen({
   onChangeIndex,
   onSubmitAttempt,
 }: ContextDetectiveScreenProps) {
+  const { user } = useAuth();
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
   const [showClueHint, setShowClueHint] = useState(false);
   const [wordFilterSearch, setWordFilterSearch] = useState('');
+  const [correctionMcq, setCorrectionMcq] = useState<HydratedMcq | null>(null);
+  const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);
+  const [myCorrections, setMyCorrections] = useState<WordCorrectionRecord[]>([]);
+
+  useEffect(() => {
+    if (!user?.emailVerified) {
+      setMyCorrections([]);
+      return;
+    }
+    const uid = user.uid;
+    let active = true;
+    async function loadMyCorrections() {
+      try {
+        const q = query(
+          collection(db, 'word_corrections'),
+          where('submittedByUid', '==', uid),
+          limit(50)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const rows: WordCorrectionRecord[] = [];
+        snap.forEach((docSnap) => {
+          const parsed = parseWordCorrectionDoc(docSnap.data() as Record<string, unknown>);
+          if (parsed) rows.push(parsed);
+        });
+        rows.sort((a, b) =>
+          (b.createdAtIso ?? b.correction_id).localeCompare(a.createdAtIso ?? a.correction_id)
+        );
+        setMyCorrections(rows);
+      } catch {
+        // Ignore if user has no submitted corrections yet
+      }
+    }
+    void loadMyCorrections();
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const myCorrectionByMcqId = useMemo(() => {
+    const map = new Map<string, WordCorrectionRecord>();
+    for (const c of myCorrections) {
+      const key = c.mcq_id || c.meaning_id;
+      if (key && !map.has(key)) {
+        map.set(key, c);
+      }
+    }
+    return map;
+  }, [myCorrections]);
 
   const difficultWordIds = useMemo(() => getDifficultWordIds(attempts), [attempts]);
 
@@ -211,6 +271,19 @@ export function ContextDetectiveScreen({
             <p className="text-sm italic text-slate-400">Translation hidden for self-challenge.</p>
           )}
 
+          {correctionBanner && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-900">
+              <span>{correctionBanner}</span>
+              <button
+                type="button"
+                onClick={() => setCorrectionBanner(null)}
+                className="underline cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs">
             <div className="flex flex-wrap items-center gap-4">
               <button
@@ -238,8 +311,45 @@ export function ContextDetectiveScreen({
                 variant="subtle"
               />
               <VoiceSettingsControl compact />
+              <button
+                type="button"
+                onClick={() => setCorrectionMcq(activeMcq)}
+                className="inline-flex min-h-[36px] sm:min-h-[30px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
+              >
+                <Edit3 className="h-3 w-3" />
+                Correction
+              </button>
             </div>
           </div>
+
+          {(() => {
+            const uc = myCorrectionByMcqId.get(activeMcq.mcq_id);
+            if (!uc) return null;
+            return (
+              <p className="text-xs text-slate-600">
+                Your correction:{' '}
+                <span
+                  className={`font-semibold ${
+                    uc.status === 'pending'
+                      ? 'text-amber-700'
+                      : uc.status === 'rejected'
+                      ? 'text-red-700'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {uc.status === 'pending'
+                    ? 'Pending admin review'
+                    : uc.status === 'rejected'
+                    ? 'Rejected by admin'
+                    : uc.status === 'edited_accepted'
+                    ? 'Edited & accepted by admin'
+                    : 'Accepted by admin'}
+                </span>
+                {uc.reviewedByEmail && ` (${uc.reviewedByEmail})`}
+                {uc.adminComment && ` — ${uc.adminComment}`}
+              </p>
+            );
+          })()}
 
           {showClueHint && (
             <div className="mt-2 rounded-lg border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-700">
@@ -350,6 +460,21 @@ export function ContextDetectiveScreen({
           </div>
         </div>
       </div>
+
+      {correctionMcq && (
+        <WordCorrectionModal
+          key={correctionMcq.mcq_id}
+          mcq={correctionMcq}
+          hideAnswerSpoilers
+          onClose={() => setCorrectionMcq(null)}
+          onSubmitted={(record) => {
+            setMyCorrections((prev) => [record, ...prev]);
+            setCorrectionBanner(
+              `Sentence correction submitted for ${record.mcq_id}. The admin has been notified for review.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

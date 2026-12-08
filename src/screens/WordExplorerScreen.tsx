@@ -12,6 +12,7 @@ import { useAuth } from '../contexts/AuthContext.js';
 import { db } from '../firebase.js';
 import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
 import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
+import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 interface WordExplorerScreenProps {
   words: WordRecord[];
@@ -66,33 +67,14 @@ export function WordExplorerScreen({
         if (!active) return;
         const rows: WordCorrectionRecord[] = [];
         snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          if (d && d.correction_id) {
-            rows.push({
-              correction_id: String(d.correction_id),
-              word_id: String(d.word_id ?? ''),
-              meaning_id: String(d.meaning_id ?? ''),
-              entry_id: String(d.entry_id ?? ''),
-              word: String(d.word ?? ''),
-              sourceName: String(d.sourceName ?? ''),
-              sourceRef: String(d.sourceRef ?? ''),
-              originalHeadword: String(d.originalHeadword ?? ''),
-              originalMeaningEn: String(d.originalMeaningEn ?? ''),
-              originalMeaningSa: String(d.originalMeaningSa ?? ''),
-              originalExampleSa: String(d.originalExampleSa ?? ''),
-              suggestedHeadword: String(d.suggestedHeadword ?? ''),
-              suggestedMeaningEn: String(d.suggestedMeaningEn ?? ''),
-              suggestedMeaningSa: String(d.suggestedMeaningSa ?? ''),
-              suggestedExampleSa: String(d.suggestedExampleSa ?? ''),
-              reason: String(d.reason ?? ''),
-              submittedByUid: String(d.submittedByUid ?? ''),
-              submittedByName: String(d.submittedByName ?? ''),
-              submittedByEmail: String(d.submittedByEmail ?? ''),
-              status: (d.status as WordCorrectionRecord['status']) ?? 'pending',
-              adminComment: typeof d.adminComment === 'string' ? d.adminComment : undefined,
-            });
+          const parsed = parseWordCorrectionDoc(docSnap.data() as Record<string, unknown>);
+          if (parsed) {
+            rows.push(parsed);
           }
         });
+        rows.sort((a, b) =>
+          (b.createdAtIso ?? b.correction_id).localeCompare(a.createdAtIso ?? a.correction_id)
+        );
         setMyCorrections(rows);
       } catch {
         // Ignore if user has no submitted corrections yet
@@ -548,6 +530,8 @@ export function WordExplorerScreen({
                                     ? 'Edited & accepted by admin'
                                     : 'Accepted by admin'}
                                 </span>
+                                {userCorrection.reviewedByEmail &&
+                                  ` (${userCorrection.reviewedByEmail})`}
                                 {userCorrection.adminComment && ` — ${userCorrection.adminComment}`}
                               </p>
                             )}

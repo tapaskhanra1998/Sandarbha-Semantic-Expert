@@ -121,7 +121,8 @@ export function applyVerificationStatusUpdate(
   targetType: 'meaning' | 'mcq',
   targetId: string,
   status: VerificationStatus,
-  comment?: string
+  comment?: string,
+  reviewerName?: string
 ): EditorialDataset {
   const next: EditorialDataset = {
     ...ds,
@@ -148,6 +149,7 @@ export function applyVerificationStatusUpdate(
     next.reviews[existingIdx] = {
       ...existing,
       verification_status: status,
+      reviewer: reviewerName || existing.reviewer || 'Admin Reviewer',
       comment: comment !== undefined ? comment : existing.comment,
       updated_at: new Date().toISOString(),
     };
@@ -157,7 +159,7 @@ export function applyVerificationStatusUpdate(
       target_type: targetType,
       target_id: targetId,
       verification_status: status,
-      reviewer: 'Admin Reviewer',
+      reviewer: reviewerName || 'Admin Reviewer',
       comment: comment ?? `Status updated to ${status}.`,
       updated_at: new Date().toISOString(),
     });
@@ -238,6 +240,23 @@ export function mergeImportedEntries(
         next.explanations = next.explanations.map((e) =>
           e.mcq_id === h.mcq_id ? explanation : e
         );
+        const updatedSentence: SentenceRecord = {
+          sentence_id: h.sentence_id,
+          word_id: h.word_id,
+          target_word: h.target_word,
+          sentence_sa: h.sentence_sa,
+          translation_en: h.translation_en,
+          meaning_ref: h.meaning_ref,
+          source_name: h.source_name,
+          source_ref: h.source_ref,
+          context_clue_sa: explanation.context_clue_sa,
+          context_clue_en: explanation.context_clue_en,
+          grammatical_clue: explanation.grammatical_clue,
+        };
+        const hasSentence = next.sentences.some((s) => s.sentence_id === h.sentence_id);
+        next.sentences = hasSentence
+          ? next.sentences.map((s) => (s.sentence_id === h.sentence_id ? updatedSentence : s))
+          : [...next.sentences, updatedSentence];
       } else {
         next.mcqs.push(mcqOnly);
         next.explanations.push(explanation);
@@ -328,6 +347,7 @@ export interface EditorialOverrideRecord {
   comment?: string;
   payloadJson?: string;
   updatedBy?: string;
+  reviewerEmail?: string;
 }
 
 export function sanitizeOverrideDocId(raw: string): string {
@@ -343,6 +363,7 @@ export function applyEditorialOverrides(
   const meanings: MeaningRecord[] = [];
   const mcqs: HydratedMcq[] = [];
   const statusUpdates: EditorialOverrideRecord[] = [];
+  const entryReviewRecords: EditorialOverrideRecord[] = [];
 
   for (const ov of overrides) {
     if (ov.kind === 'meaning_entry' && ov.payloadJson) {
@@ -350,6 +371,9 @@ export function applyEditorialOverrides(
         const parsed = JSON.parse(ov.payloadJson) as MeaningRecord;
         if (parsed && parsed.id && parsed.word_id) {
           meanings.push({ ...parsed, verification_status: ov.status });
+          if (ov.reviewerEmail || ov.comment) {
+            entryReviewRecords.push(ov);
+          }
         }
       } catch {
         // Ignore malformed payload
@@ -359,6 +383,9 @@ export function applyEditorialOverrides(
         const parsed = JSON.parse(ov.payloadJson) as HydratedMcq;
         if (parsed && parsed.mcq_id && parsed.sentence_sa) {
           mcqs.push({ ...parsed, verification_status: ov.status });
+          if (ov.reviewerEmail || ov.comment) {
+            entryReviewRecords.push(ov);
+          }
         }
       } catch {
         // Ignore malformed payload
@@ -373,13 +400,14 @@ export function applyEditorialOverrides(
     current = mergeImportedEntries(current, { meanings, mcqs });
   }
 
-  for (const upd of statusUpdates) {
+  for (const ov of [...entryReviewRecords, ...statusUpdates]) {
     current = applyVerificationStatusUpdate(
       current,
-      upd.targetType,
-      upd.targetId,
-      upd.status,
-      upd.comment
+      ov.targetType,
+      ov.targetId,
+      ov.status,
+      ov.comment,
+      ov.reviewerEmail || ov.updatedBy
     );
   }
 

@@ -14,7 +14,9 @@ import {
 } from 'firebase/firestore';
 import {
   AlertCircle,
+  Bell,
   CheckCircle2,
+  ClipboardList,
   Clock,
   Database,
   Download,
@@ -24,6 +26,7 @@ import {
   Search,
   Trash2,
   Upload,
+  UserCheck,
   XCircle,
 } from 'lucide-react';
 import { validateAndParseCsvImport } from '../../shared/csvParser.js';
@@ -43,6 +46,7 @@ import type {
   HydratedMcq,
   ImportValidationResult,
   MeaningRecord,
+  ReviewRecord,
   SourceName,
   VerificationStatus,
   WordCorrectionRecord,
@@ -50,10 +54,12 @@ import type {
 } from '../../shared/types.js';
 import { db, handleFirestoreError, OperationType } from '../firebase.js';
 import { useAuth } from '../contexts/AuthContext.js';
+import { formatShortDateTime, parseWordCorrectionDoc } from '../utils/corrections.js';
 
 export type SheetTab =
   | 'Corrections'
   | 'Review'
+  | 'ReviewsLog'
   | 'MCQs'
   | 'Words'
   | 'Meanings'
@@ -87,7 +93,38 @@ interface CorrectionDraft {
   meaningEn: string;
   meaningSa: string;
   exampleSa: string;
+  targetWord: string;
+  translationEn: string;
+  contextClueSa: string;
+  grammaticalClue: string;
+  whyCorrect: string;
   adminComment: string;
+}
+
+interface UnifiedReviewItem {
+  targetType: 'mcq' | 'meaning';
+  targetId: string;
+  word: string;
+  primaryText: string;
+  secondaryText: string;
+  sourceLabel: string;
+  status: VerificationStatus;
+  review?: ReviewRecord;
+}
+
+function buildDraftFromCorrection(c: WordCorrectionRecord): CorrectionDraft {
+  return {
+    headword: c.suggestedHeadword,
+    meaningEn: c.suggestedMeaningEn,
+    meaningSa: c.suggestedMeaningSa,
+    exampleSa: c.suggestedExampleSa,
+    targetWord: c.suggestedTargetWord ?? c.suggestedHeadword,
+    translationEn: c.suggestedTranslationEn ?? c.originalTranslationEn ?? '',
+    contextClueSa: c.suggestedContextClueSa ?? c.suggestedMeaningSa,
+    grammaticalClue: c.suggestedGrammaticalClue ?? c.originalGrammaticalClue ?? '',
+    whyCorrect: c.suggestedWhyCorrect ?? c.originalWhyCorrect ?? '',
+    adminComment: c.adminComment ?? '',
+  };
 }
 
 export function DatasetAdminScreen({
@@ -97,7 +134,7 @@ export function DatasetAdminScreen({
 }: DatasetAdminScreenProps) {
   const { user } = useAuth();
   const [activeSheet, setActiveSheet] = useState<SheetTab>(initialTab);
-  const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('all');
+  const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('pending');
   const [correctionFilter, setCorrectionFilter] = useState<
     'pending' | 'accepted' | 'rejected' | 'all'
   >('pending');
@@ -131,7 +168,11 @@ export function DatasetAdminScreen({
   };
 
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
-  const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'pending').length;
+  const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status !== 'verified').length;
+  const pendingMeaningCount = dataset.meanings.filter(
+    (m) => m.verification_status !== 'verified'
+  ).length;
+  const pendingReviewCount = pendingMcqCount + pendingMeaningCount;
   const pendingCorrectionsCount = corrections.filter((c) => c.status === 'pending').length;
 
   const manifest = useMemo(() => buildAdminDatasetManifest(dataset), [dataset]);
@@ -139,53 +180,23 @@ export function DatasetAdminScreen({
   useEffect(() => {
     if (!user?.emailVerified) return;
 
-    const q = query(collection(db, 'word_corrections'), limit(100));
+    const q = query(collection(db, 'word_corrections'), limit(150));
     const unsubscribe = onSnapshot(
       q,
       (snap) => {
         const loaded: WordCorrectionRecord[] = [];
         snap.forEach((docSnap) => {
-          const d = docSnap.data();
-          if (d && d.correction_id) {
-            const createdVal =
-              d.createdAt && typeof d.createdAt.toDate === 'function'
-                ? d.createdAt.toDate().toISOString()
-                : undefined;
-            loaded.push({
-              correction_id: String(d.correction_id),
-              word_id: String(d.word_id ?? ''),
-              meaning_id: String(d.meaning_id ?? ''),
-              entry_id: String(d.entry_id ?? ''),
-              word: String(d.word ?? ''),
-              sourceName: String(d.sourceName ?? ''),
-              sourceRef: String(d.sourceRef ?? ''),
-              originalHeadword: String(d.originalHeadword ?? ''),
-              originalMeaningEn: String(d.originalMeaningEn ?? ''),
-              originalMeaningSa: String(d.originalMeaningSa ?? ''),
-              originalExampleSa: String(d.originalExampleSa ?? ''),
-              suggestedHeadword: String(d.suggestedHeadword ?? ''),
-              suggestedMeaningEn: String(d.suggestedMeaningEn ?? ''),
-              suggestedMeaningSa: String(d.suggestedMeaningSa ?? ''),
-              suggestedExampleSa: String(d.suggestedExampleSa ?? ''),
-              reason: String(d.reason ?? ''),
-              submittedByUid: String(d.submittedByUid ?? ''),
-              submittedByName: String(d.submittedByName ?? ''),
-              submittedByEmail: String(d.submittedByEmail ?? ''),
-              status: (d.status as WordCorrectionStatus) ?? 'pending',
-              adminComment: typeof d.adminComment === 'string' ? d.adminComment : undefined,
-              reviewedByUid: typeof d.reviewedByUid === 'string' ? d.reviewedByUid : undefined,
-              reviewedByEmail:
-                typeof d.reviewedByEmail === 'string' ? d.reviewedByEmail : undefined,
-              createdAtIso: createdVal,
-            });
+          const parsed = parseWordCorrectionDoc(docSnap.data() as Record<string, unknown>);
+          if (parsed) {
+            loaded.push(parsed);
           }
         });
 
         loaded.sort((a, b) => {
           if (a.status === 'pending' && b.status !== 'pending') return -1;
           if (a.status !== 'pending' && b.status === 'pending') return 1;
-          return (b.createdAtIso ?? b.correction_id).localeCompare(
-            a.createdAtIso ?? a.correction_id
+          return (b.updatedAtIso ?? b.createdAtIso ?? b.correction_id).localeCompare(
+            a.updatedAtIso ?? a.createdAtIso ?? a.correction_id
           );
         });
 
@@ -194,13 +205,7 @@ export function DatasetAdminScreen({
           const next = { ...prev };
           for (const item of loaded) {
             if (!next[item.correction_id]) {
-              next[item.correction_id] = {
-                headword: item.suggestedHeadword,
-                meaningEn: item.suggestedMeaningEn,
-                meaningSa: item.suggestedMeaningSa,
-                exampleSa: item.suggestedExampleSa,
-                adminComment: item.adminComment ?? '',
-              };
+              next[item.correction_id] = buildDraftFromCorrection(item);
             }
           }
           return next;
@@ -407,7 +412,7 @@ export function DatasetAdminScreen({
   };
 
   const handlePublishImport = async () => {
-    if (!validation || !user) return;
+    if (!validation || !user || !user.email) return;
     setBusy(true);
     setErrorMessage(null);
     try {
@@ -430,8 +435,10 @@ export function DatasetAdminScreen({
             targetType: 'meaning',
             targetId: m.id.slice(0, 128),
             status: m.verification_status,
+            comment: 'Published via Admin CSV/Sheet import.',
             payloadJson,
             updatedBy: user.uid,
+            reviewerEmail: user.email.slice(0, 254),
             updatedAt: serverTimestamp(),
           },
         });
@@ -451,8 +458,10 @@ export function DatasetAdminScreen({
             targetType: 'mcq',
             targetId: q.mcq_id.slice(0, 128),
             status: q.verification_status,
+            comment: 'Published via Admin CSV/Sheet import.',
             payloadJson,
             updatedBy: user.uid,
+            reviewerEmail: user.email.slice(0, 254),
             updatedAt: serverTimestamp(),
           },
         });
@@ -498,7 +507,7 @@ export function DatasetAdminScreen({
         `Auto-saved after publishing ${validation.validRows} imported entries.`
       );
       setStatusMessage(
-        `Published ${validation.validRows} entries and updated saved admin dataset archives.`
+        `Published ${validation.validRows} entries as ${user.email} and updated saved admin dataset archives.`
       );
       setValidation(null);
       setCsvText('');
@@ -514,10 +523,12 @@ export function DatasetAdminScreen({
     targetId: string,
     status: VerificationStatus
   ) => {
-    if (!user) return;
+    if (!user || !user.email) return;
     setErrorMessage(null);
     const overrideId = sanitizeOverrideDocId(`${targetType}__${targetId}`);
     const path = `editorial_overrides/${overrideId}`;
+    const comment = `Permitted / updated to "${status}" by ${user.email}.`;
+
     try {
       try {
         await setDoc(doc(db, 'editorial_overrides', overrideId), {
@@ -526,8 +537,9 @@ export function DatasetAdminScreen({
           targetType,
           targetId,
           status,
-          comment: `Status updated to ${status}.`,
+          comment,
           updatedBy: user.uid,
+          reviewerEmail: user.email.slice(0, 254),
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -545,12 +557,19 @@ export function DatasetAdminScreen({
         // Optional server mirror
       }
 
-      const updated = applyVerificationStatusUpdate(dataset, targetType, targetId, status);
+      const updated = applyVerificationStatusUpdate(
+        dataset,
+        targetType,
+        targetId,
+        status,
+        comment,
+        user.email
+      );
       onRefreshDataset({
         ...updated,
         hydratedMcqs: computeHydratedMcqs(updated, false),
       });
-      setStatusMessage(`Updated ${targetId} status to "${status}".`);
+      setStatusMessage(`Updated ${targetType.toUpperCase()} ${targetId} to "${status}" (reviewed by ${user.email}).`);
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Could not update verification status.');
     }
@@ -569,6 +588,11 @@ export function DatasetAdminScreen({
           meaningEn: '',
           meaningSa: '',
           exampleSa: '',
+          targetWord: '',
+          translationEn: '',
+          contextClueSa: '',
+          grammaticalClue: '',
+          whyCorrect: '',
           adminComment: '',
         }),
         [field]: value,
@@ -578,19 +602,155 @@ export function DatasetAdminScreen({
 
   const handleAcceptCorrection = async (c: WordCorrectionRecord) => {
     if (!user || !user.email) return;
-    const draft = correctionDrafts[c.correction_id] ?? {
-      headword: c.suggestedHeadword,
-      meaningEn: c.suggestedMeaningEn,
-      meaningSa: c.suggestedMeaningSa,
-      exampleSa: c.suggestedExampleSa,
-      adminComment: c.adminComment ?? '',
-    };
+    const draft = correctionDrafts[c.correction_id] ?? buildDraftFromCorrection(c);
+    const adminComment = draft.adminComment.trim().slice(0, 500);
+    const reviewerEmail = user.email.slice(0, 254);
 
+    if (c.targetType === 'sentence_mcq') {
+      const targetMcqId = c.mcq_id || c.meaning_id;
+      const existingMcq = dataset.hydratedMcqs.find((q) => q.mcq_id === targetMcqId);
+
+      const finalTargetWord = draft.targetWord.trim().slice(0, 120);
+      const finalSentenceSa = draft.exampleSa.trim().slice(0, 600);
+      const finalTranslationEn = draft.translationEn.trim().slice(0, 500);
+      const finalMeaningEn = draft.meaningEn.trim().slice(0, 500);
+      const finalContextClueSa = draft.contextClueSa.trim().slice(0, 500);
+      const finalGrammaticalClue = draft.grammaticalClue.trim().slice(0, 500);
+      const finalWhyCorrect = draft.whyCorrect.trim().slice(0, 600);
+
+      if (!finalTargetWord || !finalSentenceSa || !finalTranslationEn || !finalMeaningEn) {
+        setErrorMessage(
+          'Target word, Sanskrit sentence, English translation, and contextual meaning cannot be empty.'
+        );
+        return;
+      }
+
+      if (!existingMcq) {
+        setErrorMessage(`Could not locate MCQ record "${targetMcqId}" in the current dataset.`);
+        return;
+      }
+
+      const edited =
+        finalTargetWord !== (c.suggestedTargetWord ?? c.suggestedHeadword) ||
+        finalSentenceSa !== c.suggestedExampleSa ||
+        finalTranslationEn !== (c.suggestedTranslationEn ?? '') ||
+        finalMeaningEn !== c.suggestedMeaningEn ||
+        finalContextClueSa !== (c.suggestedContextClueSa ?? c.suggestedMeaningSa) ||
+        finalGrammaticalClue !== (c.suggestedGrammaticalClue ?? '') ||
+        finalWhyCorrect !== (c.suggestedWhyCorrect ?? '');
+
+      const nextStatus: WordCorrectionStatus = edited ? 'edited_accepted' : 'accepted';
+
+      const nextOptions = [...existingMcq.options] as [string, string, string, string];
+      nextOptions[existingMcq.correct_index] = finalMeaningEn;
+
+      const updatedMcq: HydratedMcq = {
+        ...existingMcq,
+        target_word: finalTargetWord,
+        sentence_sa: finalSentenceSa,
+        translation_en: finalTranslationEn,
+        options: nextOptions,
+        verification_status: 'verified',
+        explanation: {
+          ...existingMcq.explanation,
+          context_clue_sa: finalContextClueSa,
+          grammatical_clue: finalGrammaticalClue,
+          why_correct: finalWhyCorrect,
+        },
+      };
+
+      const payloadJson = JSON.stringify(updatedMcq);
+      if (payloadJson.length > 8000) {
+        setErrorMessage('Updated sentence/MCQ entry exceeds the 8,000-character storage limit.');
+        return;
+      }
+
+      setCorrectionBusyId(c.correction_id);
+      setErrorMessage(null);
+      setStatusMessage(null);
+
+      try {
+        const overrideId = sanitizeOverrideDocId(`mcq_entry__${updatedMcq.mcq_id}`);
+        const reviewNote =
+          adminComment ||
+          `${edited ? 'Edited & accepted' : 'Accepted'} sentence correction from ${c.submittedByEmail}.`;
+        const batch = writeBatch(db);
+        batch.update(doc(db, 'word_corrections', c.correction_id), {
+          suggestedHeadword: finalTargetWord,
+          suggestedMeaningEn: finalMeaningEn,
+          suggestedMeaningSa: finalContextClueSa,
+          suggestedExampleSa: finalSentenceSa,
+          suggestedTargetWord: finalTargetWord,
+          suggestedTranslationEn: finalTranslationEn,
+          suggestedContextClueSa: finalContextClueSa,
+          suggestedGrammaticalClue: finalGrammaticalClue,
+          suggestedWhyCorrect: finalWhyCorrect,
+          status: nextStatus,
+          adminComment,
+          reviewedByUid: user.uid,
+          reviewedByEmail: reviewerEmail,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'editorial_overrides', overrideId), {
+          override_id: overrideId,
+          kind: 'mcq_entry',
+          targetType: 'mcq',
+          targetId: updatedMcq.mcq_id.slice(0, 128),
+          status: 'verified',
+          comment: reviewNote.slice(0, 500),
+          payloadJson,
+          updatedBy: user.uid,
+          reviewerEmail,
+          updatedAt: serverTimestamp(),
+        });
+
+        try {
+          await batch.commit();
+        } catch (err) {
+          handleFirestoreError(err, OperationType.WRITE, `word_corrections/${c.correction_id}`);
+        }
+
+        try {
+          const headers = await getAuthHeaders();
+          await fetch('/api/dataset/publish', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ meanings: [], mcqs: [updatedMcq] }),
+          });
+        } catch {
+          // Optional Express archive mirror
+        }
+
+        const merged = mergeImportedEntries(dataset, { meanings: [], mcqs: [updatedMcq] });
+        const withReview = applyVerificationStatusUpdate(
+          merged,
+          'mcq',
+          updatedMcq.mcq_id,
+          'verified',
+          reviewNote,
+          reviewerEmail
+        );
+        onRefreshDataset({
+          ...withReview,
+          hydratedMcqs: computeHydratedMcqs(withReview, false),
+        });
+
+        setStatusMessage(
+          `${edited ? 'Edited & accepted' : 'Accepted'} sentence correction for ${updatedMcq.mcq_id} ("${finalTargetWord}") as ${reviewerEmail}.`
+        );
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : 'Failed to apply sentence correction.');
+      } finally {
+        setCorrectionBusyId(null);
+      }
+      return;
+    }
+
+    // Meaning / headword correction
     const finalHeadword = draft.headword.trim().slice(0, 120);
     const finalMeaningEn = draft.meaningEn.trim().slice(0, 500);
     const finalMeaningSa = draft.meaningSa.trim().slice(0, 500);
     const finalExampleSa = draft.exampleSa.trim().slice(0, 600);
-    const adminComment = draft.adminComment.trim().slice(0, 500);
 
     if (!finalHeadword || !finalMeaningEn) {
       setErrorMessage('Headword and English meaning cannot be empty when accepting a correction.');
@@ -641,6 +801,9 @@ export function DatasetAdminScreen({
 
     try {
       const overrideId = sanitizeOverrideDocId(`meaning_entry__${updatedMeaning.id}`);
+      const reviewNote =
+        adminComment ||
+        `${edited ? 'Edited & accepted' : 'Accepted'} word correction from ${c.submittedByEmail}.`;
       const batch = writeBatch(db);
       batch.update(doc(db, 'word_corrections', c.correction_id), {
         suggestedHeadword: finalHeadword,
@@ -650,7 +813,7 @@ export function DatasetAdminScreen({
         status: nextStatus,
         adminComment,
         reviewedByUid: user.uid,
-        reviewedByEmail: user.email,
+        reviewedByEmail: reviewerEmail,
         updatedAt: serverTimestamp(),
       });
       batch.set(doc(db, 'editorial_overrides', overrideId), {
@@ -659,8 +822,10 @@ export function DatasetAdminScreen({
         targetType: 'meaning',
         targetId: updatedMeaning.id.slice(0, 128),
         status: 'verified',
+        comment: reviewNote.slice(0, 500),
         payloadJson,
         updatedBy: user.uid,
+        reviewerEmail,
         updatedAt: serverTimestamp(),
       });
 
@@ -682,13 +847,21 @@ export function DatasetAdminScreen({
       }
 
       const merged = mergeImportedEntries(dataset, { meanings: [updatedMeaning], mcqs: [] });
+      const withReview = applyVerificationStatusUpdate(
+        merged,
+        'meaning',
+        updatedMeaning.id,
+        'verified',
+        reviewNote,
+        reviewerEmail
+      );
       onRefreshDataset({
-        ...merged,
-        hydratedMcqs: computeHydratedMcqs(merged, false),
+        ...withReview,
+        hydratedMcqs: computeHydratedMcqs(withReview, false),
       });
 
       setStatusMessage(
-        `${edited ? 'Edited & accepted' : 'Accepted'} correction for "${finalHeadword}" (${c.entry_id}) and updated the live dictionary.`
+        `${edited ? 'Edited & accepted' : 'Accepted'} correction for "${finalHeadword}" (${c.entry_id}) as ${reviewerEmail} and updated the live dictionary.`
       );
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to apply correction.');
@@ -713,7 +886,7 @@ export function DatasetAdminScreen({
         reviewedByEmail: user.email,
         updatedAt: serverTimestamp(),
       });
-      setStatusMessage(`Rejected correction for "${c.word}" (${c.entry_id}).`);
+      setStatusMessage(`Rejected correction for "${c.word}" (${c.entry_id}) as ${user.email}.`);
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `word_corrections/${c.correction_id}`);
     } finally {
@@ -750,6 +923,14 @@ export function DatasetAdminScreen({
 
   const searchLower = sheetSearch.trim().toLowerCase();
 
+  const reviewByTargetKey = useMemo(() => {
+    const map = new Map<string, ReviewRecord>();
+    for (const r of dataset.reviews) {
+      map.set(`${r.target_type}:${r.target_id}`, r);
+    }
+    return map;
+  }, [dataset.reviews]);
+
   const filteredCorrections = useMemo(() => {
     return corrections.filter((c) => {
       if (correctionFilter === 'pending' && c.status !== 'pending') return false;
@@ -766,11 +947,94 @@ export function DatasetAdminScreen({
         c.word.includes(searchLower) ||
         c.entry_id.toLowerCase().includes(searchLower) ||
         c.submittedByEmail.toLowerCase().includes(searchLower) ||
+        c.submittedByName.toLowerCase().includes(searchLower) ||
+        (c.reviewedByEmail ?? '').toLowerCase().includes(searchLower) ||
         c.suggestedMeaningEn.toLowerCase().includes(searchLower) ||
+        c.suggestedExampleSa.includes(searchLower) ||
         c.reason.toLowerCase().includes(searchLower)
       );
     });
   }, [corrections, correctionFilter, searchLower]);
+
+  const unifiedReviewItems = useMemo(() => {
+    const statusWeight = (st: VerificationStatus) =>
+      st === 'pending' ? 0 : st === 'needs_revision' ? 1 : 2;
+
+    const items: UnifiedReviewItem[] = [];
+
+    for (const q of dataset.hydratedMcqs) {
+      if (reviewFilter !== 'all' && q.verification_status !== reviewFilter) continue;
+      const rev = reviewByTargetKey.get(`mcq:${q.mcq_id}`);
+      if (searchLower) {
+        const matched =
+          q.mcq_id.toLowerCase().includes(searchLower) ||
+          q.word.includes(searchLower) ||
+          q.sentence_sa.includes(searchLower) ||
+          q.translation_en.toLowerCase().includes(searchLower) ||
+          (rev?.reviewer ?? '').toLowerCase().includes(searchLower) ||
+          String(q.source_name).toLowerCase().includes(searchLower);
+        if (!matched) continue;
+      }
+      items.push({
+        targetType: 'mcq',
+        targetId: q.mcq_id,
+        word: q.word,
+        primaryText: q.sentence_sa,
+        secondaryText: `Answer: ${q.options[q.correct_index]}`,
+        sourceLabel: `${q.source_name} ${q.source_ref}`.trim(),
+        status: q.verification_status,
+        review: rev,
+      });
+    }
+
+    for (const m of dataset.meanings) {
+      if (reviewFilter !== 'all' && m.verification_status !== reviewFilter) continue;
+      const rev = reviewByTargetKey.get(`meaning:${m.id}`);
+      if (searchLower) {
+        const matched =
+          m.id.toLowerCase().includes(searchLower) ||
+          m.entry_id.toLowerCase().includes(searchLower) ||
+          m.word.includes(searchLower) ||
+          m.headword.includes(searchLower) ||
+          m.meaning_en.toLowerCase().includes(searchLower) ||
+          (rev?.reviewer ?? '').toLowerCase().includes(searchLower) ||
+          String(m.source_name).toLowerCase().includes(searchLower);
+        if (!matched) continue;
+      }
+      items.push({
+        targetType: 'meaning',
+        targetId: m.id,
+        word: m.headword || m.word,
+        primaryText: m.meaning_en,
+        secondaryText: m.example_sa ? `Example: ${m.example_sa}` : m.meaning_sa || m.entry_id,
+        sourceLabel: `${m.source_name} ${m.source_ref}`.trim(),
+        status: m.verification_status,
+        review: rev,
+      });
+    }
+
+    items.sort((a, b) => statusWeight(a.status) - statusWeight(b.status));
+    return items;
+  }, [dataset.hydratedMcqs, dataset.meanings, reviewByTargetKey, reviewFilter, searchLower]);
+
+  const filteredReviewsLog = useMemo(() => {
+    const rows = dataset.reviews.filter((r) => {
+      if (!searchLower) return true;
+      return (
+        r.review_id.toLowerCase().includes(searchLower) ||
+        r.target_id.toLowerCase().includes(searchLower) ||
+        r.reviewer.toLowerCase().includes(searchLower) ||
+        r.comment.toLowerCase().includes(searchLower) ||
+        r.verification_status.toLowerCase().includes(searchLower)
+      );
+    });
+    return [...rows].sort((a, b) => {
+      const aPending = a.verification_status !== 'verified' ? 0 : 1;
+      const bPending = b.verification_status !== 'verified' ? 0 : 1;
+      if (aPending !== bPending) return aPending - bPending;
+      return b.updated_at.localeCompare(a.updated_at);
+    });
+  }, [dataset.reviews, searchLower]);
 
   const filteredMcqs = useMemo(() => {
     return dataset.hydratedMcqs.filter((q) => {
@@ -831,14 +1095,13 @@ export function DatasetAdminScreen({
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-medium text-slate-500">
-            6-Sheet Editorial Architecture · Only Verified MCQs Shown to Learners
+            6-Sheet Editorial Architecture · Signed in as {user?.email}
           </p>
           <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
-            Dataset Management (Admin)
+            Dataset Management &amp; Editorial Review (Admin)
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Import and validate Google Sheets / CSV data, inspect all 6 relational sheets, and
-            approve entries for Context Detective.
+            Review &amp; permit pending word/sentence corrections, audit reviewer decisions, and manage all 6 relational sheets.
           </p>
         </div>
 
@@ -868,15 +1131,9 @@ export function DatasetAdminScreen({
       {/* Editorial Status Summary */}
       <section className="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Words Sheet</p>
+          <p className="text-xs text-slate-500">Words &amp; Meanings</p>
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
-            {dataset.words.length.toLocaleString()}
-          </p>
-        </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Meanings Sheet</p>
-          <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
-            {dataset.meanings.length.toLocaleString()}
+            {dataset.words.length.toLocaleString()} / {dataset.meanings.length.toLocaleString()}
           </p>
         </div>
         <div className="rounded-lg border border-slate-200 bg-white p-4">
@@ -885,12 +1142,1032 @@ export function DatasetAdminScreen({
             {verifiedMcqCount.toLocaleString()}
           </p>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-4">
-          <p className="text-xs text-slate-500">Pending Review</p>
-          <p className="mt-1 font-mono-tabular text-xl font-semibold text-amber-700">
-            {pendingMcqCount.toLocaleString()}
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSheet('Corrections');
+            setCorrectionFilter('pending');
+          }}
+          className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 text-left hover:border-amber-400 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-amber-900">Pending User Corrections</p>
+          <p className="mt-1 font-mono-tabular text-xl font-semibold text-amber-800">
+            {pendingCorrectionsCount.toLocaleString()}
           </p>
+          <p className="mt-0.5 text-[11px] text-amber-800/80">Words &amp; example sentences →</p>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveSheet('Review');
+            setReviewFilter('pending');
+          }}
+          className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 text-left hover:border-blue-400 transition-colors cursor-pointer"
+        >
+          <p className="text-xs font-medium text-slate-700">Pending Quiz / Lexicon Approval</p>
+          <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#1E40AF]">
+            {pendingReviewCount.toLocaleString()}
+          </p>
+          <p className="mt-0.5 text-[11px] text-slate-600">
+            {pendingMcqCount} MCQs · {pendingMeaningCount} meanings →
+          </p>
+        </button>
+      </section>
+
+      {/* Immediate Action Required Bar */}
+      {(pendingCorrectionsCount > 0 || pendingReviewCount > 0) && (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <div className="flex items-center gap-2 font-medium">
+            <Bell className="h-4 w-4 text-amber-700 shrink-0" />
+            <span>
+              Action Required:{' '}
+              <strong className="font-mono-tabular">{pendingCorrectionsCount}</strong> user
+              correction{pendingCorrectionsCount === 1 ? '' : 's'} and{' '}
+              <strong className="font-mono-tabular">{pendingReviewCount}</strong> unverified
+              dataset {pendingReviewCount === 1 ? 'entry' : 'entries'} awaiting permission.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSheet('Corrections');
+                setCorrectionFilter('pending');
+              }}
+              className="rounded-md bg-amber-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-900 cursor-pointer"
+            >
+              Review Corrections ({pendingCorrectionsCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSheet('Review');
+                setReviewFilter('pending');
+              }}
+              className="rounded-md border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
+            >
+              Approve Pending Entries ({pendingReviewCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSheet('ReviewsLog')}
+              className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+            >
+              Audit Log
+            </button>
+          </div>
+        </section>
+      )}
+
+      {statusMessage && (
+        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
+          {statusMessage}
+        </p>
+      )}
+      {errorMessage && (
+        <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
+          {errorMessage}
+        </p>
+      )}
+
+      {/* Primary Editorial Review Queue + Audit Log + 6-Sheet Inspector */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {(
+              [
+                'Corrections',
+                'Review',
+                'ReviewsLog',
+                'MCQs',
+                'Words',
+                'Meanings',
+                'Sentences',
+                'Explanations',
+              ] as SheetTab[]
+            ).map((tab) => {
+              const label =
+                tab === 'Corrections'
+                  ? 'Word & Sentence Corrections'
+                  : tab === 'Review'
+                  ? 'Pending & Review Queue'
+                  : tab === 'ReviewsLog'
+                  ? 'Audit / Reviews Log'
+                  : tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => {
+                    setActiveSheet(tab);
+                    setRowLimit(40);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeSheet === tab
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <span>{label}</span>
+                  {tab === 'Corrections' && pendingCorrectionsCount > 0 && (
+                    <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
+                      {pendingCorrectionsCount}
+                    </span>
+                  )}
+                  {tab === 'Review' && pendingReviewCount > 0 && (
+                    <span className="inline-flex items-center rounded bg-blue-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-[#1E40AF]">
+                      {pendingReviewCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-56">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={sheetSearch}
+                onChange={(e) => {
+                  setSheetSearch(e.target.value);
+                  setRowLimit(40);
+                }}
+                placeholder="Filter by word, ID, raiser, or reviewer…"
+                aria-label="Filter editorial rows"
+                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+              />
+            </div>
+
+            {activeSheet === 'Corrections' && (
+              <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                {(['pending', 'accepted', 'rejected', 'all'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setCorrectionFilter(st)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                      correctionFilter === st
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st === 'all' ? 'All' : st.charAt(0).toUpperCase() + st.slice(1)}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
+              <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                {(['pending', 'needs_revision', 'verified', 'all'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setReviewFilter(st)}
+                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                      reviewFilter === st
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st === 'all'
+                      ? 'All'
+                      : st === 'needs_revision'
+                      ? 'Needs Revision'
+                      : st.charAt(0).toUpperCase() + st.slice(1)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
+
+        {/* User Word & Sentence Corrections Queue */}
+        {activeSheet === 'Corrections' && (
+          <div className="space-y-4">
+            {filteredCorrections.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
+                No {correctionFilter === 'all' ? '' : `${correctionFilter} `}user word or sentence
+                corrections match your filter.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filteredCorrections.slice(0, rowLimit).map((c) => {
+                  const isSentenceMcq = c.targetType === 'sentence_mcq';
+                  const draft = correctionDrafts[c.correction_id] ?? buildDraftFromCorrection(c);
+                  const isBusy = correctionBusyId === c.correction_id;
+                  const isEdited = isSentenceMcq
+                    ? draft.targetWord.trim() !== (c.suggestedTargetWord ?? c.suggestedHeadword) ||
+                      draft.exampleSa.trim() !== c.suggestedExampleSa ||
+                      draft.translationEn.trim() !== (c.suggestedTranslationEn ?? '') ||
+                      draft.meaningEn.trim() !== c.suggestedMeaningEn ||
+                      draft.contextClueSa.trim() !==
+                        (c.suggestedContextClueSa ?? c.suggestedMeaningSa) ||
+                      draft.grammaticalClue.trim() !== (c.suggestedGrammaticalClue ?? '') ||
+                      draft.whyCorrect.trim() !== (c.suggestedWhyCorrect ?? '')
+                    : draft.headword.trim() !== c.suggestedHeadword ||
+                      draft.meaningEn.trim() !== c.suggestedMeaningEn ||
+                      draft.meaningSa.trim() !== c.suggestedMeaningSa ||
+                      draft.exampleSa.trim() !== c.suggestedExampleSa;
+
+                  return (
+                    <article
+                      key={c.correction_id}
+                      className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                isSentenceMcq
+                                  ? 'bg-indigo-100 text-indigo-900'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {isSentenceMcq ? 'Example Sentence / MCQ' : 'Word / Meaning Entry'}
+                            </span>
+                            <span className="font-sa text-lg font-semibold text-slate-900">
+                              {c.word}
+                            </span>
+                            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-600">
+                              {c.entry_id}
+                            </span>
+                            <span className="text-xs text-slate-500">
+                              {c.sourceName}
+                              {c.sourceRef ? ` (${c.sourceRef})` : ''}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+                            <span>
+                              <strong className="text-slate-800">Raised by:</strong>{' '}
+                              <span className="font-medium text-slate-900">{c.submittedByName}</span>{' '}
+                              ({c.submittedByEmail})
+                              {c.createdAtIso && (
+                                <span className="text-slate-400">
+                                  {' '}
+                                  · {formatShortDateTime(c.createdAtIso)}
+                                </span>
+                              )}
+                            </span>
+
+                            {c.reviewedByEmail && (
+                              <span className="inline-flex items-center gap-1 text-slate-700">
+                                <UserCheck className="h-3.5 w-3.5 text-[#1E40AF]" />
+                                <strong className="text-slate-800">Reviewed by:</strong>{' '}
+                                <span className="font-medium text-slate-900">
+                                  {c.reviewedByEmail}
+                                </span>
+                                {c.updatedAtIso && (
+                                  <span className="text-slate-400">
+                                    {' '}
+                                    · {formatShortDateTime(c.updatedAtIso)}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {c.status === 'pending' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
+                              <Clock className="h-3.5 w-3.5" />
+                              Pending Review
+                            </span>
+                          ) : c.status === 'rejected' ? (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-2.5 py-1 text-xs font-medium text-red-900">
+                              <XCircle className="h-3.5 w-3.5" />
+                              Rejected
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-900">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              {c.status === 'edited_accepted' ? 'Edited & Accepted' : 'Accepted'}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-slate-700">
+                        <span className="font-semibold text-slate-900">Contributor Reason: </span>
+                        {c.reason}
+                      </div>
+
+                      {isSentenceMcq ? (
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                          {/* Original Sentence / MCQ */}
+                          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-2 text-xs">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              Original Sentence &amp; Explanation ({c.mcq_id} · {c.sentence_id})
+                            </p>
+                            <div>
+                              <span className="text-slate-500">Target Word: </span>
+                              <span className="font-sa font-medium text-slate-900">
+                                {c.originalTargetWord || c.originalHeadword}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Sanskrit Sentence: </span>
+                              <span className="font-sa text-slate-900">{c.originalExampleSa}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Translation: </span>
+                              <span className="text-slate-800">{c.originalTranslationEn || '—'}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Correct Sense: </span>
+                              <span className="font-medium text-slate-900">{c.originalMeaningEn}</span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Context Clue: </span>
+                              <span className="font-sa text-slate-800">
+                                {c.originalContextClueSa || c.originalMeaningSa || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Grammatical Clue: </span>
+                              <span className="text-slate-800">
+                                {c.originalGrammaticalClue || '—'}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-slate-500">Why Correct: </span>
+                              <span className="text-slate-800">{c.originalWhyCorrect || '—'}</span>
+                            </div>
+                          </div>
+
+                          {/* Admin-Editable Suggested Sentence / MCQ */}
+                          <div className="rounded-lg border border-blue-200 bg-blue-50/30 p-4 space-y-2.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E40AF] inline-flex items-center gap-1">
+                              <Edit3 className="h-3 w-3" />
+                              Suggested Sentence Correction (Editable Before Permitting)
+                            </p>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-slate-700">
+                                  Target Word
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.targetWord}
+                                  onChange={(e) =>
+                                    updateDraftField(c.correction_id, 'targetWord', e.target.value)
+                                  }
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-slate-700">
+                                  Correct Contextual Meaning
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.meaningEn}
+                                  onChange={(e) =>
+                                    updateDraftField(c.correction_id, 'meaningEn', e.target.value)
+                                  }
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                Sanskrit Example Sentence
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={draft.exampleSa}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'exampleSa', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                English Translation
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.translationEn}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'translationEn', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-slate-700">
+                                  Context Clue (Sanskrit)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.contextClueSa}
+                                  onChange={(e) =>
+                                    updateDraftField(
+                                      c.correction_id,
+                                      'contextClueSa',
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-slate-700">
+                                  Grammatical Clue
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.grammaticalClue}
+                                  onChange={(e) =>
+                                    updateDraftField(
+                                      c.correction_id,
+                                      'grammaticalClue',
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                Why Correct Explanation
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={draft.whyCorrect}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'whyCorrect', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                          {/* Original Word/Meaning Entry */}
+                          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                              Original Entry
+                            </p>
+                            <div className="space-y-1.5 text-xs">
+                              <div>
+                                <span className="text-slate-500">Headword: </span>
+                                <span className="font-sa font-medium text-slate-900">
+                                  {c.originalHeadword}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">English Meaning: </span>
+                                <span className="text-slate-900">{c.originalMeaningEn}</span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Sanskrit Gloss: </span>
+                                <span className="font-sa text-slate-800">
+                                  {c.originalMeaningSa || '—'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-500">Example: </span>
+                                <span className="font-sa text-slate-800">
+                                  {c.originalExampleSa || '—'}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Admin-Editable Suggested Correction */}
+                          <div className="rounded-lg border border-blue-200 bg-blue-50/30 p-4 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E40AF] inline-flex items-center gap-1">
+                                <Edit3 className="h-3 w-3" />
+                                Suggested Correction (Editable Before Accepting)
+                              </p>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-slate-700">
+                                  Headword
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.headword}
+                                  onChange={(e) =>
+                                    updateDraftField(c.correction_id, 'headword', e.target.value)
+                                  }
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                />
+                              </div>
+                              <div className="space-y-1">
+                                <label className="block text-[11px] font-medium text-slate-700">
+                                  Sanskrit Gloss
+                                </label>
+                                <input
+                                  type="text"
+                                  value={draft.meaningSa}
+                                  onChange={(e) =>
+                                    updateDraftField(c.correction_id, 'meaningSa', e.target.value)
+                                  }
+                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                English Meaning
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={draft.meaningEn}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'meaningEn', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+
+                            <div className="space-y-1">
+                              <label className="block text-[11px] font-medium text-slate-700">
+                                Example Sanskrit Sentence
+                              </label>
+                              <input
+                                type="text"
+                                value={draft.exampleSa}
+                                onChange={(e) =>
+                                  updateDraftField(c.correction_id, 'exampleSa', e.target.value)
+                                }
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-end sm:justify-between">
+                        <div className="flex-1 space-y-1">
+                          <label className="block text-[11px] font-medium text-slate-700">
+                            Admin Decision Note (optional, visible to contributor)
+                          </label>
+                          <input
+                            type="text"
+                            value={draft.adminComment}
+                            onChange={(e) =>
+                              updateDraftField(c.correction_id, 'adminComment', e.target.value)
+                            }
+                            placeholder="Optional note explaining permission, edits, or rejection…"
+                            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleAcceptCorrection(c)}
+                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {isEdited ? 'Save Edits & Permit' : 'Permit & Publish'}
+                          </button>
+
+                          {c.status !== 'rejected' && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRejectCorrection(c)}
+                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                            >
+                              <XCircle className="h-3.5 w-3.5" />
+                              Reject
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteCorrection(c)}
+                            title="Delete correction record"
+                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Unified Editorial Review Queue (Pending MCQs + Pending Meanings + Audit Columns) */}
+        {activeSheet === 'Review' && (
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            {unifiedReviewItems.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No {reviewFilter === 'all' ? '' : `${reviewFilter} `}MCQs or lexicon meanings match
+                your filter.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3">Type / ID</th>
+                    <th className="px-4 py-3">Word</th>
+                    <th className="px-4 py-3">Sentence or Meaning</th>
+                    <th className="px-4 py-3">Source</th>
+                    <th className="px-4 py-3">Reviewer &amp; Note</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Permit / Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {unifiedReviewItems.slice(0, rowLimit).map((item) => (
+                    <tr key={`${item.targetType}-${item.targetId}`} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 whitespace-nowrap space-y-1">
+                        <span
+                          className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                            item.targetType === 'mcq'
+                              ? 'bg-indigo-100 text-indigo-900'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {item.targetType}
+                        </span>
+                        <p className="font-mono-tabular font-medium text-slate-700">
+                          {item.targetId}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 font-sa text-sm font-semibold text-slate-900">
+                        {item.word}
+                      </td>
+                      <td className="px-4 py-3 max-w-md space-y-1">
+                        <p className="font-sa text-sm text-slate-900">{item.primaryText}</p>
+                        <p className="text-slate-600">{item.secondaryText}</p>
+                      </td>
+                      <td className="px-4 py-3 font-mono-tabular text-slate-600">
+                        {item.sourceLabel}
+                      </td>
+                      <td className="px-4 py-3 max-w-xs space-y-0.5 text-slate-600">
+                        <p className="font-medium text-slate-800">
+                          {item.review?.reviewer || 'Pending Reviewer'}
+                        </p>
+                        {item.review?.comment && (
+                          <p className="text-[11px] text-slate-500">{item.review.comment}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {item.status === 'verified' ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Verified
+                          </span>
+                        ) : item.status === 'pending' ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-amber-700">
+                            <Clock className="h-3.5 w-3.5" />
+                            Pending
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-medium text-red-700">
+                            <AlertCircle className="h-3.5 w-3.5" />
+                            Needs Revision
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {item.status !== 'verified' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleUpdateReview(item.targetType, item.targetId, 'verified')
+                              }
+                              className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                            >
+                              Permit / Approve
+                            </button>
+                          )}
+                          {item.status !== 'needs_revision' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleUpdateReview(
+                                  item.targetType,
+                                  item.targetId,
+                                  'needs_revision'
+                                )
+                              }
+                              className="rounded border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 cursor-pointer"
+                            >
+                              Needs Revision
+                            </button>
+                          )}
+                          {item.status !== 'pending' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handleUpdateReview(item.targetType, item.targetId, 'pending')
+                              }
+                              className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                            >
+                              Set Pending
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        )}
+
+        {/* Audit / Reviews Log Tab */}
+        {activeSheet === 'ReviewsLog' && (
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                <ClipboardList className="h-3.5 w-3.5 text-[#1E40AF]" />
+                Editorial Review Audit Trail ({filteredReviewsLog.length.toLocaleString()} records)
+              </span>
+              <span>Shows who reviewed, approved, or flagged each item</span>
+            </div>
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                <tr>
+                  <th className="px-4 py-3">Review ID</th>
+                  <th className="px-4 py-3">Target</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Reviewed By</th>
+                  <th className="px-4 py-3">Comment / Decision</th>
+                  <th className="px-4 py-3">Updated At</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredReviewsLog.slice(0, rowLimit).map((r) => (
+                  <tr key={r.review_id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-mono-tabular text-slate-600">{r.review_id}</td>
+                    <td className="px-4 py-3 font-mono-tabular font-medium text-slate-900">
+                      {r.target_type.toUpperCase()} · {r.target_id}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {r.verification_status === 'verified' ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          Verified
+                        </span>
+                      ) : r.verification_status === 'pending' ? (
+                        <span className="inline-flex items-center gap-1 font-medium text-amber-700">
+                          <Clock className="h-3.5 w-3.5" />
+                          Pending
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-medium text-red-700">
+                          <AlertCircle className="h-3.5 w-3.5" />
+                          Needs Revision
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 font-medium text-slate-900">{r.reviewer}</td>
+                    <td className="px-4 py-3 text-slate-600">{r.comment}</td>
+                    <td className="px-4 py-3 font-mono-tabular text-slate-500 whitespace-nowrap">
+                      {formatShortDateTime(r.updated_at) || r.updated_at}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {/* Remaining Sheet Tables */}
+        {activeSheet !== 'Corrections' &&
+          activeSheet !== 'Review' &&
+          activeSheet !== 'ReviewsLog' && (
+            <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+              {activeSheet === 'MCQs' && (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">MCQ ID</th>
+                      <th className="px-4 py-3">Word</th>
+                      <th className="px-4 py-3">Sentence &amp; Correct Sense</th>
+                      <th className="px-4 py-3">Source</th>
+                      <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Editorial Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredMcqs.slice(0, rowLimit).map((q) => (
+                      <tr key={q.mcq_id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3 font-mono-tabular font-medium text-slate-700">
+                          {q.mcq_id}
+                        </td>
+                        <td className="px-4 py-3 font-sa text-sm font-semibold text-slate-900">
+                          {q.word}
+                        </td>
+                        <td className="px-4 py-3 max-w-md space-y-1">
+                          <p className="font-sa text-sm text-slate-900">{q.sentence_sa}</p>
+                          <p className="text-slate-600">
+                            Answer: <span className="font-medium">{q.options[q.correct_index]}</span>
+                          </p>
+                        </td>
+                        <td className="px-4 py-3 font-mono-tabular text-slate-600">
+                          {q.source_name} {q.source_ref}
+                        </td>
+                        <td className="px-4 py-3">
+                          {q.verification_status === 'verified' ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Verified
+                            </span>
+                          ) : q.verification_status === 'pending' ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-amber-700">
+                              <Clock className="h-3.5 w-3.5" />
+                              Pending
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-medium text-red-700">
+                              <AlertCircle className="h-3.5 w-3.5" />
+                              Needs Revision
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            {q.verification_status !== 'verified' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateReview('mcq', q.mcq_id, 'verified')}
+                                className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                              >
+                                Approve
+                              </button>
+                            )}
+                            {q.verification_status !== 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateReview('mcq', q.mcq_id, 'pending')}
+                                className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                              >
+                                Set Pending
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {activeSheet === 'Words' && (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Word ID</th>
+                      <th className="px-4 py-3">Headword</th>
+                      <th className="px-4 py-3">Transliteration</th>
+                      <th className="px-4 py-3">Grammar</th>
+                      <th className="px-4 py-3">Summary</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredWords.slice(0, rowLimit).map((w) => (
+                      <tr key={w.word_id}>
+                        <td className="px-4 py-3 font-mono-tabular">{w.word_id}</td>
+                        <td className="px-4 py-3 font-sa text-base font-semibold">{w.word}</td>
+                        <td className="px-4 py-3">{w.transliteration}</td>
+                        <td className="px-4 py-3 font-sa">{w.grammar_note}</td>
+                        <td className="px-4 py-3 text-slate-600">{w.summary_en}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {activeSheet === 'Meanings' && (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Word / Entry ID</th>
+                      <th className="px-4 py-3">Source &amp; Ref</th>
+                      <th className="px-4 py-3">Headword</th>
+                      <th className="px-4 py-3">English Meaning</th>
+                      <th className="px-4 py-3">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredMeanings.slice(0, rowLimit).map((m) => (
+                      <tr key={m.id}>
+                        <td className="px-4 py-3 font-mono-tabular">
+                          {m.word_id} · {m.entry_id}
+                        </td>
+                        <td className="px-4 py-3">
+                          {m.source_name} ({m.source_ref})
+                        </td>
+                        <td className="px-4 py-3 font-sa text-sm font-medium">{m.headword}</td>
+                        <td className="px-4 py-3 text-slate-700">{m.meaning_en}</td>
+                        <td className="px-4 py-3">{m.verification_status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {activeSheet === 'Sentences' && (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Sentence ID</th>
+                      <th className="px-4 py-3">Word ID</th>
+                      <th className="px-4 py-3">Sanskrit Sentence</th>
+                      <th className="px-4 py-3">English Translation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredSentences.slice(0, rowLimit).map((s) => (
+                      <tr key={s.sentence_id}>
+                        <td className="px-4 py-3 font-mono-tabular">{s.sentence_id}</td>
+                        <td className="px-4 py-3 font-mono-tabular">{s.word_id}</td>
+                        <td className="px-4 py-3 font-sa text-sm">{s.sentence_sa}</td>
+                        <td className="px-4 py-3 text-slate-600">{s.translation_en}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+
+              {activeSheet === 'Explanations' && (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">Exp ID / MCQ</th>
+                      <th className="px-4 py-3">Context Clue</th>
+                      <th className="px-4 py-3">Grammatical Clue</th>
+                      <th className="px-4 py-3">Why Correct</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredExplanations.slice(0, rowLimit).map((e) => (
+                      <tr key={e.explanation_id}>
+                        <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
+                          {e.explanation_id} · {e.mcq_id}
+                        </td>
+                        <td className="px-4 py-3 font-sa">{e.context_clue_sa}</td>
+                        <td className="px-4 py-3 text-slate-600">{e.grammatical_clue}</td>
+                        <td className="px-4 py-3 text-slate-700">{e.why_correct}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+        {(activeSheet === 'Corrections'
+          ? filteredCorrections.length > rowLimit
+          : activeSheet === 'Review'
+          ? unifiedReviewItems.length > rowLimit
+          : activeSheet === 'ReviewsLog'
+          ? filteredReviewsLog.length > rowLimit
+          : activeSheet === 'MCQs'
+          ? filteredMcqs.length > rowLimit
+          : activeSheet === 'Words'
+          ? filteredWords.length > rowLimit
+          : activeSheet === 'Meanings'
+          ? filteredMeanings.length > rowLimit
+          : activeSheet === 'Sentences'
+          ? filteredSentences.length > rowLimit
+          : filteredExplanations.length > rowLimit) && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setRowLimit((prev) => prev + 40)}
+              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+            >
+              Load next 40 rows
+            </button>
+          </div>
+        )}
       </section>
 
       {/* Admin-Only Saved Processed Dataset & 1-Click Whole-File Downloads */}
@@ -1030,7 +2307,7 @@ export function DatasetAdminScreen({
           <div className="flex items-center gap-2">
             <FileSpreadsheet className="h-5 w-5 text-[#1E40AF]" />
             <h2 className="font-display text-lg font-semibold text-slate-900">
-              Import & Validate Google Sheets / CSV
+              Import &amp; Validate Google Sheets / CSV
             </h2>
           </div>
           <button
@@ -1119,17 +2396,6 @@ export function DatasetAdminScreen({
           )}
         </div>
 
-        {statusMessage && (
-          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
-            {statusMessage}
-          </p>
-        )}
-        {errorMessage && (
-          <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
-            {errorMessage}
-          </p>
-        )}
-
         {/* Validation Preview */}
         {validation && (
           <div className="space-y-3 border-t border-slate-200 pt-4">
@@ -1210,555 +2476,6 @@ export function DatasetAdminScreen({
                 </table>
               </div>
             )}
-          </div>
-        )}
-      </section>
-
-      {/* 6-Sheet Relational Inspector + User Word Corrections */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
-            {(
-              [
-                'Corrections',
-                'Review',
-                'MCQs',
-                'Words',
-                'Meanings',
-                'Sentences',
-                'Explanations',
-              ] as SheetTab[]
-            ).map((tab) => (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => {
-                  setActiveSheet(tab);
-                  setRowLimit(40);
-                }}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeSheet === tab
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <span>{tab === 'Corrections' ? 'Word Corrections' : tab}</span>
-                {tab === 'Corrections' && pendingCorrectionsCount > 0 && (
-                  <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
-                    {pendingCorrectionsCount}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-52">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={sheetSearch}
-                onChange={(e) => {
-                  setSheetSearch(e.target.value);
-                  setRowLimit(40);
-                }}
-                placeholder="Filter rows…"
-                aria-label="Filter sheet rows"
-                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
-              />
-            </div>
-
-            {activeSheet === 'Corrections' && (
-              <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                {(['pending', 'accepted', 'rejected', 'all'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setCorrectionFilter(st)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                      correctionFilter === st
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st === 'all' ? 'All' : st.charAt(0).toUpperCase() + st.slice(1)}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
-              <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                {(['all', 'pending', 'verified', 'needs_revision'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setReviewFilter(st)}
-                    className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                      reviewFilter === st
-                        ? 'bg-white text-slate-900 shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st === 'all'
-                      ? 'All'
-                      : st === 'needs_revision'
-                      ? 'Needs Revision'
-                      : st.charAt(0).toUpperCase() + st.slice(1)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {activeSheet === 'Corrections' && (
-          <div className="space-y-4">
-            {statusMessage && (
-              <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs font-medium text-emerald-900">
-                {statusMessage}
-              </p>
-            )}
-            {errorMessage && (
-              <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
-                {errorMessage}
-              </p>
-            )}
-
-            {filteredCorrections.length === 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                No {correctionFilter === 'all' ? '' : `${correctionFilter} `}user word corrections
-                match your filter.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {filteredCorrections.slice(0, rowLimit).map((c) => {
-                  const draft = correctionDrafts[c.correction_id] ?? {
-                    headword: c.suggestedHeadword,
-                    meaningEn: c.suggestedMeaningEn,
-                    meaningSa: c.suggestedMeaningSa,
-                    exampleSa: c.suggestedExampleSa,
-                    adminComment: c.adminComment ?? '',
-                  };
-                  const isBusy = correctionBusyId === c.correction_id;
-                  const isEdited =
-                    draft.headword.trim() !== c.suggestedHeadword ||
-                    draft.meaningEn.trim() !== c.suggestedMeaningEn ||
-                    draft.meaningSa.trim() !== c.suggestedMeaningSa ||
-                    draft.exampleSa.trim() !== c.suggestedExampleSa;
-
-                  return (
-                    <article
-                      key={c.correction_id}
-                      className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-sa text-lg font-semibold text-slate-900">
-                              {c.word}
-                            </span>
-                            <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-600">
-                              {c.entry_id}
-                            </span>
-                            <span className="text-xs text-slate-500">
-                              {c.sourceName}
-                              {c.sourceRef ? ` (${c.sourceRef})` : ''}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-600">
-                            Submitted by{' '}
-                            <span className="font-medium text-slate-800">{c.submittedByName}</span>{' '}
-                            ({c.submittedByEmail})
-                          </p>
-                        </div>
-
-                        <div className="flex items-center gap-2">
-                          {c.status === 'pending' ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-900">
-                              <Clock className="h-3.5 w-3.5" />
-                              Pending Review
-                            </span>
-                          ) : c.status === 'rejected' ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-2.5 py-1 text-xs font-medium text-red-900">
-                              <XCircle className="h-3.5 w-3.5" />
-                              Rejected
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-900">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              {c.status === 'edited_accepted' ? 'Edited & Accepted' : 'Accepted'}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-slate-700">
-                        <span className="font-semibold text-slate-900">Contributor Reason: </span>
-                        {c.reason}
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                        {/* Original Entry */}
-                        <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
-                          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                            Original Entry
-                          </p>
-                          <div className="space-y-1.5 text-xs">
-                            <div>
-                              <span className="text-slate-500">Headword: </span>
-                              <span className="font-sa font-medium text-slate-900">
-                                {c.originalHeadword}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">English Meaning: </span>
-                              <span className="text-slate-900">{c.originalMeaningEn}</span>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Sanskrit Gloss: </span>
-                              <span className="font-sa text-slate-800">
-                                {c.originalMeaningSa || '—'}
-                              </span>
-                            </div>
-                            <div>
-                              <span className="text-slate-500">Example: </span>
-                              <span className="font-sa text-slate-800">
-                                {c.originalExampleSa || '—'}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Admin-Editable Suggested Correction */}
-                        <div className="rounded-lg border border-blue-200 bg-blue-50/30 p-4 space-y-3">
-                          <div className="flex items-center justify-between">
-                            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#1E40AF] inline-flex items-center gap-1">
-                              <Edit3 className="h-3 w-3" />
-                              Suggested Correction (Editable Before Accepting)
-                            </p>
-                          </div>
-
-                          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                            <div className="space-y-1">
-                              <label className="block text-[11px] font-medium text-slate-700">
-                                Headword
-                              </label>
-                              <input
-                                type="text"
-                                value={draft.headword}
-                                onChange={(e) =>
-                                  updateDraftField(c.correction_id, 'headword', e.target.value)
-                                }
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="block text-[11px] font-medium text-slate-700">
-                                Sanskrit Gloss
-                              </label>
-                              <input
-                                type="text"
-                                value={draft.meaningSa}
-                                onChange={(e) =>
-                                  updateDraftField(c.correction_id, 'meaningSa', e.target.value)
-                                }
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
-                              />
-                            </div>
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="block text-[11px] font-medium text-slate-700">
-                              English Meaning
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={draft.meaningEn}
-                              onChange={(e) =>
-                                updateDraftField(c.correction_id, 'meaningEn', e.target.value)
-                              }
-                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
-                            />
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="block text-[11px] font-medium text-slate-700">
-                              Example Sanskrit Sentence
-                            </label>
-                            <input
-                              type="text"
-                              value={draft.exampleSa}
-                              onChange={(e) =>
-                                updateDraftField(c.correction_id, 'exampleSa', e.target.value)
-                              }
-                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-end sm:justify-between">
-                        <div className="flex-1 space-y-1">
-                          <label className="block text-[11px] font-medium text-slate-700">
-                            Admin Decision Note (optional, shown to contributor)
-                          </label>
-                          <input
-                            type="text"
-                            value={draft.adminComment}
-                            onChange={(e) =>
-                              updateDraftField(c.correction_id, 'adminComment', e.target.value)
-                            }
-                            placeholder="Optional note explaining acceptance, edits, or rejection…"
-                            className="w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
-                          />
-                        </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleAcceptCorrection(c)}
-                            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-50 cursor-pointer"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            {isEdited ? 'Save Edits & Accept' : 'Accept Correction'}
-                          </button>
-
-                          {c.status !== 'rejected' && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleRejectCorrection(c)}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-red-300 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              Reject
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void handleDeleteCorrection(c)}
-                            title="Delete correction record"
-                            className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Delete
-                          </button>
-                        </div>
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Sheet Tables */}
-        {activeSheet !== 'Corrections' && (
-        <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-          {(activeSheet === 'Review' || activeSheet === 'MCQs') && (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">MCQ ID</th>
-                  <th className="px-4 py-3">Word</th>
-                  <th className="px-4 py-3">Sentence & Correct Sense</th>
-                  <th className="px-4 py-3">Source</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3 text-right">Editorial Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredMcqs.slice(0, rowLimit).map((q) => (
-                  <tr key={q.mcq_id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono-tabular font-medium text-slate-700">
-                      {q.mcq_id}
-                    </td>
-                    <td className="px-4 py-3 font-sa text-sm font-semibold text-slate-900">
-                      {q.word}
-                    </td>
-                    <td className="px-4 py-3 max-w-md space-y-1">
-                      <p className="font-sa text-sm text-slate-900">{q.sentence_sa}</p>
-                      <p className="text-slate-600">
-                        Answer: <span className="font-medium">{q.options[q.correct_index]}</span>
-                      </p>
-                    </td>
-                    <td className="px-4 py-3 font-mono-tabular text-slate-600">
-                      {q.source_name} {q.source_ref}
-                    </td>
-                    <td className="px-4 py-3">
-                      {q.verification_status === 'verified' ? (
-                        <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Verified
-                        </span>
-                      ) : q.verification_status === 'pending' ? (
-                        <span className="inline-flex items-center gap-1 font-medium text-amber-700">
-                          <Clock className="h-3.5 w-3.5" />
-                          Pending
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-medium text-red-700">
-                          <AlertCircle className="h-3.5 w-3.5" />
-                          Needs Revision
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
-                        {q.verification_status !== 'verified' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateReview('mcq', q.mcq_id, 'verified')}
-                            className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
-                          >
-                            Approve
-                          </button>
-                        )}
-                        {q.verification_status !== 'pending' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateReview('mcq', q.mcq_id, 'pending')}
-                            className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
-                          >
-                            Set Pending
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {activeSheet === 'Words' && (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Word ID</th>
-                  <th className="px-4 py-3">Headword</th>
-                  <th className="px-4 py-3">Transliteration</th>
-                  <th className="px-4 py-3">Grammar</th>
-                  <th className="px-4 py-3">Summary</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredWords.slice(0, rowLimit).map((w) => (
-                  <tr key={w.word_id}>
-                    <td className="px-4 py-3 font-mono-tabular">{w.word_id}</td>
-                    <td className="px-4 py-3 font-sa text-base font-semibold">{w.word}</td>
-                    <td className="px-4 py-3">{w.transliteration}</td>
-                    <td className="px-4 py-3 font-sa">{w.grammar_note}</td>
-                    <td className="px-4 py-3 text-slate-600">{w.summary_en}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {activeSheet === 'Meanings' && (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Word / Entry ID</th>
-                  <th className="px-4 py-3">Source & Ref</th>
-                  <th className="px-4 py-3">Headword</th>
-                  <th className="px-4 py-3">English Meaning</th>
-                  <th className="px-4 py-3">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredMeanings.slice(0, rowLimit).map((m) => (
-                  <tr key={m.id}>
-                    <td className="px-4 py-3 font-mono-tabular">
-                      {m.word_id} · {m.entry_id}
-                    </td>
-                    <td className="px-4 py-3">
-                      {m.source_name} ({m.source_ref})
-                    </td>
-                    <td className="px-4 py-3 font-sa text-sm font-medium">{m.headword}</td>
-                    <td className="px-4 py-3 text-slate-700">{m.meaning_en}</td>
-                    <td className="px-4 py-3">{m.verification_status}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {activeSheet === 'Sentences' && (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Sentence ID</th>
-                  <th className="px-4 py-3">Word ID</th>
-                  <th className="px-4 py-3">Sanskrit Sentence</th>
-                  <th className="px-4 py-3">English Translation</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredSentences.slice(0, rowLimit).map((s) => (
-                  <tr key={s.sentence_id}>
-                    <td className="px-4 py-3 font-mono-tabular">{s.sentence_id}</td>
-                    <td className="px-4 py-3 font-mono-tabular">{s.word_id}</td>
-                    <td className="px-4 py-3 font-sa text-sm">{s.sentence_sa}</td>
-                    <td className="px-4 py-3 text-slate-600">{s.translation_en}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-
-          {activeSheet === 'Explanations' && (
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Exp ID / MCQ</th>
-                  <th className="px-4 py-3">Context Clue</th>
-                  <th className="px-4 py-3">Grammatical Clue</th>
-                  <th className="px-4 py-3">Why Correct</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredExplanations.slice(0, rowLimit).map((e) => (
-                  <tr key={e.explanation_id}>
-                    <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
-                      {e.explanation_id} · {e.mcq_id}
-                    </td>
-                    <td className="px-4 py-3 font-sa">{e.context_clue_sa}</td>
-                    <td className="px-4 py-3 text-slate-600">{e.grammatical_clue}</td>
-                    <td className="px-4 py-3 text-slate-700">{e.why_correct}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-        )}
-
-        {(activeSheet === 'Corrections'
-          ? filteredCorrections.length > rowLimit
-          : activeSheet === 'Review' || activeSheet === 'MCQs'
-          ? filteredMcqs.length > rowLimit
-          : activeSheet === 'Words'
-          ? filteredWords.length > rowLimit
-          : activeSheet === 'Meanings'
-          ? filteredMeanings.length > rowLimit
-          : activeSheet === 'Sentences'
-          ? filteredSentences.length > rowLimit
-          : filteredExplanations.length > rowLimit) && (
-          <div className="text-center">
-            <button
-              type="button"
-              onClick={() => setRowLimit((prev) => prev + 40)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
-            >
-              Load next 40 rows
-            </button>
           </div>
         )}
       </section>

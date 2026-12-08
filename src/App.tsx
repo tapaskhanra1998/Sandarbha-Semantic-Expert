@@ -197,6 +197,9 @@ export function App() {
               status: data.status as EditorialOverrideRecord['status'],
               comment: typeof data.comment === 'string' ? data.comment : undefined,
               payloadJson: typeof data.payloadJson === 'string' ? data.payloadJson : undefined,
+              updatedBy: typeof data.updatedBy === 'string' ? data.updatedBy : undefined,
+              reviewerEmail:
+                typeof data.reviewerEmail === 'string' ? data.reviewerEmail : undefined,
             });
           }
         });
@@ -390,8 +393,8 @@ export function App() {
               <span>
                 <span className="font-mono-tabular font-semibold">{pendingCorrectionsCount}</span>{' '}
                 {pendingCorrectionsCount === 1
-                  ? 'user word correction is'
-                  : 'user word corrections are'}{' '}
+                  ? 'user correction (word or sentence) is'
+                  : 'user corrections (words & sentences) are'}{' '}
                 awaiting admin review.
               </span>
             </div>

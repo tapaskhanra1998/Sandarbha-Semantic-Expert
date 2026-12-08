@@ -162,6 +162,7 @@ service cloud.firestore {
           'comment',
           'payloadJson',
           'updatedBy',
+          'reviewerEmail',
           'updatedAt'
         ])
         && data.override_id is string
@@ -179,6 +180,7 @@ service cloud.firestore {
         && (!('payloadJson' in data) || (data.payloadJson is string && data.payloadJson.size() <= 8000))
         && data.updatedBy is string
         && data.updatedBy == request.auth.uid
+        && (!('reviewerEmail' in data) || (data.reviewerEmail is string && data.reviewerEmail == request.auth.token.email && data.reviewerEmail.size() >= 3 && data.reviewerEmail.size() <= 254))
         && data.updatedAt == request.time;
     }
 
@@ -269,9 +271,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'correction_id',
+          'targetType',
           'word_id',
           'meaning_id',
           'entry_id',
+          'mcq_id',
+          'sentence_id',
           'word',
           'sourceName',
           'sourceRef',
@@ -283,6 +288,16 @@ service cloud.firestore {
           'suggestedMeaningEn',
           'suggestedMeaningSa',
           'suggestedExampleSa',
+          'originalTargetWord',
+          'suggestedTargetWord',
+          'originalTranslationEn',
+          'suggestedTranslationEn',
+          'originalContextClueSa',
+          'suggestedContextClueSa',
+          'originalGrammaticalClue',
+          'suggestedGrammaticalClue',
+          'originalWhyCorrect',
+          'suggestedWhyCorrect',
           'reason',
           'submittedByUid',
           'submittedByName',
@@ -296,12 +311,15 @@ service cloud.firestore {
         && data.correction_id.size() >= 1
         && data.correction_id.size() <= 64
         && data.correction_id.matches('^[a-zA-Z0-9_\\-]+$')
+        && (!('targetType' in data) || data.targetType in ['meaning', 'sentence_mcq'])
         && data.word_id is string
         && data.word_id.size() >= 1
         && data.word_id.size() <= 32
         && data.word_id.matches('^[a-zA-Z0-9_\\-]+$')
         && data.meaning_id is string && data.meaning_id.size() >= 1 && data.meaning_id.size() <= 128
         && data.entry_id is string && data.entry_id.size() >= 1 && data.entry_id.size() <= 128
+        && (!('mcq_id' in data) || (data.mcq_id is string && data.mcq_id.size() >= 1 && data.mcq_id.size() <= 32 && data.mcq_id.matches('^[a-zA-Z0-9_\\-]+$')))
+        && (!('sentence_id' in data) || (data.sentence_id is string && data.sentence_id.size() >= 1 && data.sentence_id.size() <= 32 && data.sentence_id.matches('^[a-zA-Z0-9_\\-]+$')))
         && data.word is string && data.word.size() >= 1 && data.word.size() <= 120
         && data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 80
         && data.sourceRef is string && data.sourceRef.size() <= 120
@@ -313,6 +331,16 @@ service cloud.firestore {
         && data.suggestedMeaningEn is string && data.suggestedMeaningEn.size() >= 1 && data.suggestedMeaningEn.size() <= 500
         && data.suggestedMeaningSa is string && data.suggestedMeaningSa.size() <= 500
         && data.suggestedExampleSa is string && data.suggestedExampleSa.size() <= 600
+        && (!('originalTargetWord' in data) || (data.originalTargetWord is string && data.originalTargetWord.size() <= 120))
+        && (!('suggestedTargetWord' in data) || (data.suggestedTargetWord is string && data.suggestedTargetWord.size() <= 120))
+        && (!('originalTranslationEn' in data) || (data.originalTranslationEn is string && data.originalTranslationEn.size() <= 500))
+        && (!('suggestedTranslationEn' in data) || (data.suggestedTranslationEn is string && data.suggestedTranslationEn.size() <= 500))
+        && (!('originalContextClueSa' in data) || (data.originalContextClueSa is string && data.originalContextClueSa.size() <= 500))
+        && (!('suggestedContextClueSa' in data) || (data.suggestedContextClueSa is string && data.suggestedContextClueSa.size() <= 500))
+        && (!('originalGrammaticalClue' in data) || (data.originalGrammaticalClue is string && data.originalGrammaticalClue.size() <= 500))
+        && (!('suggestedGrammaticalClue' in data) || (data.suggestedGrammaticalClue is string && data.suggestedGrammaticalClue.size() <= 500))
+        && (!('originalWhyCorrect' in data) || (data.originalWhyCorrect is string && data.originalWhyCorrect.size() <= 600))
+        && (!('suggestedWhyCorrect' in data) || (data.suggestedWhyCorrect is string && data.suggestedWhyCorrect.size() <= 600))
         && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 500
         && data.submittedByUid is string
         && data.submittedByUid == request.auth.uid
@@ -356,9 +384,12 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'correction_id',
+          'targetType',
           'word_id',
           'meaning_id',
           'entry_id',
+          'mcq_id',
+          'sentence_id',
           'word',
           'sourceName',
           'sourceRef',
@@ -370,6 +401,16 @@ service cloud.firestore {
           'suggestedMeaningEn',
           'suggestedMeaningSa',
           'suggestedExampleSa',
+          'originalTargetWord',
+          'suggestedTargetWord',
+          'originalTranslationEn',
+          'suggestedTranslationEn',
+          'originalContextClueSa',
+          'suggestedContextClueSa',
+          'originalGrammaticalClue',
+          'suggestedGrammaticalClue',
+          'originalWhyCorrect',
+          'suggestedWhyCorrect',
           'reason',
           'submittedByUid',
           'submittedByName',
@@ -386,6 +427,11 @@ service cloud.firestore {
           'suggestedMeaningEn',
           'suggestedMeaningSa',
           'suggestedExampleSa',
+          'suggestedTargetWord',
+          'suggestedTranslationEn',
+          'suggestedContextClueSa',
+          'suggestedGrammaticalClue',
+          'suggestedWhyCorrect',
           'status',
           'adminComment',
           'reviewedByUid',
@@ -403,6 +449,11 @@ service cloud.firestore {
         && data.suggestedMeaningEn is string && data.suggestedMeaningEn.size() >= 1 && data.suggestedMeaningEn.size() <= 500
         && data.suggestedMeaningSa is string && data.suggestedMeaningSa.size() <= 500
         && data.suggestedExampleSa is string && data.suggestedExampleSa.size() <= 600
+        && (!('suggestedTargetWord' in data) || (data.suggestedTargetWord is string && data.suggestedTargetWord.size() <= 120))
+        && (!('suggestedTranslationEn' in data) || (data.suggestedTranslationEn is string && data.suggestedTranslationEn.size() <= 500))
+        && (!('suggestedContextClueSa' in data) || (data.suggestedContextClueSa is string && data.suggestedContextClueSa.size() <= 500))
+        && (!('suggestedGrammaticalClue' in data) || (data.suggestedGrammaticalClue is string && data.suggestedGrammaticalClue.size() <= 500))
+        && (!('suggestedWhyCorrect' in data) || (data.suggestedWhyCorrect is string && data.suggestedWhyCorrect.size() <= 600))
         && data.status in ['pending', 'accepted', 'edited_accepted', 'rejected']
         && (!('adminComment' in data) || (data.adminComment is string && data.adminComment.size() <= 500))
         && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid == request.auth.uid && isValidId(data.reviewedByUid)))

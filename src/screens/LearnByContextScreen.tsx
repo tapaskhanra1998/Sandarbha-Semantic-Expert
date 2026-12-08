@@ -1,8 +1,22 @@
-import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Eye, EyeOff, HelpCircle, Compass, Search } from 'lucide-react';
-import type { HydratedMcq, WordRecord } from '../../shared/types.js';
+import { useEffect, useMemo, useState } from 'react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Edit3,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  Compass,
+  Search,
+} from 'lucide-react';
+import type { HydratedMcq, WordCorrectionRecord, WordRecord } from '../../shared/types.js';
+import { useAuth } from '../contexts/AuthContext.js';
+import { db } from '../firebase.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
 import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
+import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
+import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 interface LearnByContextScreenProps {
   words: WordRecord[];
@@ -21,9 +35,59 @@ export function LearnByContextScreen({
   onPracticeWordQuiz,
   onExploreWord,
 }: LearnByContextScreenProps) {
+  const { user } = useAuth();
   const [clueVisible, setClueVisible] = useState(true);
   const [wordSearch, setWordSearch] = useState('');
   const [indexByWord, setIndexByWord] = useState<Record<string, number>>({});
+  const [correctionMcq, setCorrectionMcq] = useState<HydratedMcq | null>(null);
+  const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);
+  const [myCorrections, setMyCorrections] = useState<WordCorrectionRecord[]>([]);
+
+  useEffect(() => {
+    if (!user?.emailVerified) {
+      setMyCorrections([]);
+      return;
+    }
+    const uid = user.uid;
+    let active = true;
+    async function loadMyCorrections() {
+      try {
+        const q = query(
+          collection(db, 'word_corrections'),
+          where('submittedByUid', '==', uid),
+          limit(50)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const rows: WordCorrectionRecord[] = [];
+        snap.forEach((docSnap) => {
+          const parsed = parseWordCorrectionDoc(docSnap.data() as Record<string, unknown>);
+          if (parsed) rows.push(parsed);
+        });
+        rows.sort((a, b) =>
+          (b.createdAtIso ?? b.correction_id).localeCompare(a.createdAtIso ?? a.correction_id)
+        );
+        setMyCorrections(rows);
+      } catch {
+        // Ignore if user has no submitted corrections yet
+      }
+    }
+    void loadMyCorrections();
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const myCorrectionByMcqId = useMemo(() => {
+    const map = new Map<string, WordCorrectionRecord>();
+    for (const c of myCorrections) {
+      const key = c.mcq_id || c.meaning_id;
+      if (key && !map.has(key)) {
+        map.set(key, c);
+      }
+    }
+    return map;
+  }, [myCorrections]);
 
   const mcqWordsSet = useMemo(
     () => new Set(verifiedMcqs.map((q) => q.word_id)),
@@ -154,10 +218,33 @@ export function LearnByContextScreen({
                 Context {currentIndex + 1} of {wordExamples.length} ·{' '}
                 <span className="font-medium text-slate-700">{activeItem.difficulty}</span>
               </span>
-              <span className="font-mono-tabular">
-                {activeItem.source_name} {activeItem.source_ref}
-              </span>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="font-mono-tabular">
+                  {activeItem.source_name} {activeItem.source_ref}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCorrectionMcq(activeItem)}
+                  className="inline-flex min-h-[34px] sm:min-h-[28px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
+                >
+                  <Edit3 className="h-3 w-3" />
+                  Correction
+                </button>
+              </div>
             </div>
+
+            {correctionBanner && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-900">
+                <span>{correctionBanner}</span>
+                <button
+                  type="button"
+                  onClick={() => setCorrectionBanner(null)}
+                  className="underline cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             <div className="space-y-3 border-y border-slate-200 py-5 sm:py-6">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -196,9 +283,39 @@ export function LearnByContextScreen({
               <p className="text-sm sm:text-base text-slate-600">{activeItem.translation_en}</p>
             </div>
 
-            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4">
-              <p className="text-xs font-medium text-slate-500">Contextual Meaning in This Sentence</p>
-              <p className="mt-1 text-base sm:text-lg font-semibold text-slate-900">{correctMeaning}</p>
+            <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4 space-y-2">
+              <div>
+                <p className="text-xs font-medium text-slate-500">Contextual Meaning in This Sentence</p>
+                <p className="mt-1 text-base sm:text-lg font-semibold text-slate-900">{correctMeaning}</p>
+              </div>
+              {(() => {
+                const uc = myCorrectionByMcqId.get(activeItem.mcq_id);
+                if (!uc) return null;
+                return (
+                  <p className="text-xs text-slate-600 border-t border-slate-200 pt-2">
+                    Your sentence correction:{' '}
+                    <span
+                      className={`font-semibold ${
+                        uc.status === 'pending'
+                          ? 'text-amber-700'
+                          : uc.status === 'rejected'
+                          ? 'text-red-700'
+                          : 'text-emerald-700'
+                      }`}
+                    >
+                      {uc.status === 'pending'
+                        ? 'Pending admin review'
+                        : uc.status === 'rejected'
+                        ? 'Rejected by admin'
+                        : uc.status === 'edited_accepted'
+                        ? 'Edited & accepted by admin'
+                        : 'Accepted by admin'}
+                    </span>
+                    {uc.reviewedByEmail && ` (${uc.reviewedByEmail})`}
+                    {uc.adminComment && ` — ${uc.adminComment}`}
+                  </p>
+                );
+              })()}
             </div>
           </div>
 
@@ -293,6 +410,20 @@ export function LearnByContextScreen({
           )}
         </div>
       </div>
+
+      {correctionMcq && (
+        <WordCorrectionModal
+          key={correctionMcq.mcq_id}
+          mcq={correctionMcq}
+          onClose={() => setCorrectionMcq(null)}
+          onSubmitted={(record) => {
+            setMyCorrections((prev) => [record, ...prev]);
+            setCorrectionBanner(
+              `Sentence correction submitted for ${record.mcq_id} ("${record.word}"). The admin has been notified for review.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

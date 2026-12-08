@@ -28,6 +28,19 @@ export function isGeminiTtsConfigured(): boolean {
   return Boolean(process.env.GEMINI_API_KEY?.trim());
 }
 
+const MAX_SERVER_TTS_CACHE = 200;
+const serverAudioCache = new Map<string, string>();
+
+function setServerCachedAudio(cacheKey: string, audioBase64: string) {
+  if (serverAudioCache.size >= MAX_SERVER_TTS_CACHE) {
+    const oldestKey = serverAudioCache.keys().next().value;
+    if (oldestKey) {
+      serverAudioCache.delete(oldestKey);
+    }
+  }
+  serverAudioCache.set(cacheKey, audioBase64);
+}
+
 export interface TtsSynthesisInput {
   text: string;
   transliteration?: string;
@@ -36,7 +49,7 @@ export interface TtsSynthesisInput {
 }
 
 export type TtsSynthesisResult =
-  | { ok: true; audioBase64: string; mimeType: 'audio/wav'; voice: string }
+  | { ok: true; audioBase64: string; mimeType: 'audio/wav'; voice: string; cached?: boolean }
   | { ok: false; status: number; error: string };
 
 export async function synthesizeIndicSanskritSpeech(
@@ -48,29 +61,49 @@ export async function synthesizeIndicSanskritSpeech(
       ok: false,
       status: 503,
       error:
-        'Server Gemini TTS is not configured (GEMINI_API_KEY missing). Switch to Indic Browser Voice for offline listening.',
+        'Server Gemini Sanskrit TTS is unavailable (GEMINI_API_KEY not configured). Using Device Sanskrit Phonetic Voice.',
     };
   }
 
-  const cleanText = String(input.text ?? '').trim();
-  if (!cleanText) {
-    return { ok: false, status: 400, error: 'Text is required for pronunciation.' };
+  // Preserve original Sanskrit text, sandhi, punctuation, avagraha, and word order untouched
+  const originalText = String(input.text ?? '').trim();
+  if (!originalText) {
+    return { ok: false, status: 400, error: 'Sanskrit text is required for pronunciation.' };
   }
-  if (cleanText.length > 350) {
+  if (originalText.length > 500) {
     return {
       ok: false,
       status: 400,
-      error: 'Pronunciation text must be 350 characters or fewer.',
+      error: 'Pronunciation text must be 500 characters or fewer.',
     };
   }
 
   const voice =
     typeof input.voice === 'string' && ALLOWED_VOICES.has(input.voice) ? input.voice : 'Kore';
   const slow = Boolean(input.slow);
+  const cacheKey = `${voice}|${originalText}`;
 
-  const style = slow
-    ? 'Authentic classical Indic Sanskrit accent spoken slowly and deliberately for language learners, clearly articulating every syllable, vowel length, retroflex consonant, visarga, and final short vowel without dropping schwas.'
-    : 'Authentic classical Indic Sanskrit accent, clear natural Indian scholarly pronunciation preserving every syllable, vowel length, visarga, and final short vowel.';
+  const cachedAudio = serverAudioCache.get(cacheKey);
+  if (cachedAudio) {
+    return {
+      ok: true,
+      audioBase64: cachedAudio,
+      mimeType: 'audio/wav',
+      voice,
+      cached: true,
+    };
+  }
+
+  const paceInstruction = slow
+    ? 'Speak slowly and deliberately for Sanskrit learners, pausing slightly at word and sandhi boundaries.'
+    : 'Speak at a calm, measured, natural scholarly cadence.';
+
+  const style = [
+    'Classical Sanskrit (sa-IN) scholar reading pure Sanskrit Devanagari — NOT Hindi.',
+    paceInstruction,
+    'Strictly maintain traditional Pāṇinian Sanskrit phonology: pronounce every inherent short vowel a (अकारान्त) including word-final consonants without Hindi schwa deletion.',
+    'Clearly distinguish hrasva (short) vs dīrgha (long) vowels, dental vs retroflex consonants, aspirated vs unaspirated stops, anusvāra (ं), echoed visarga (ः), avagraha (ऽ), conjunct consonants, and pronounce ज्ञ as Sanskrit jña (never Hindi gya).',
+  ].join(' ');
 
   try {
     const response = await ttsAi.models.generateContent({
@@ -80,7 +113,7 @@ export async function synthesizeIndicSanskritSpeech(
           role: 'user',
           parts: [
             {
-              text: cleanText,
+              text: originalText,
               speechMetadata: {
                 style,
               },
@@ -104,9 +137,11 @@ export async function synthesizeIndicSanskritSpeech(
       return {
         ok: false,
         status: 502,
-        error: 'Gemini TTS returned no audio data.',
+        error: 'Gemini Sanskrit TTS returned no audio data.',
       };
     }
+
+    setServerCachedAudio(cacheKey, base64Audio);
 
     return {
       ok: true,
@@ -118,7 +153,7 @@ export async function synthesizeIndicSanskritSpeech(
     return {
       ok: false,
       status: 502,
-      error: err instanceof Error ? err.message : 'Failed to synthesize Indic audio.',
+      error: err instanceof Error ? err.message : 'Failed to synthesize Sanskrit audio.',
     };
   }
 }

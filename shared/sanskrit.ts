@@ -463,7 +463,7 @@ const PHONETIC_VOWELS: Record<string, string> = {
   ॠ: 'ree',
   ऌ: 'lri',
   ॡ: 'lree',
-  ए: 'e',
+  ए: 'ay',
   ऐ: 'ai',
   ओ: 'o',
   औ: 'au',
@@ -479,7 +479,7 @@ const PHONETIC_MATRAS: Record<string, string> = {
   'ॄ': 'ree',
   'ॢ': 'lri',
   'ॣ': 'lree',
-  'े': 'e',
+  'े': 'ay',
   'ै': 'ai',
   'ो': 'o',
   'ौ': 'au',
@@ -530,55 +530,127 @@ const PHONETIC_CONSONANTS: Record<string, string> = {
   य़: 'y',
 };
 
+const VISARGA_ECHO_BY_VOWEL: Record<string, string> = {
+  a: 'ha',
+  aa: 'ha',
+  i: 'hi',
+  ee: 'hi',
+  u: 'hu',
+  oo: 'hu',
+  ri: 'hi',
+  ree: 'hi',
+  lri: 'hi',
+  lree: 'hi',
+  ay: 'hay',
+  ai: 'hi',
+  o: 'ho',
+  au: 'hu',
+};
+
+const VELAR_SET = new Set(['क', 'ख', 'ग', 'घ', 'ङ']);
+const DENTAL_PALATAL_SET = new Set([
+  'च',
+  'छ',
+  'ज',
+  'झ',
+  'ञ',
+  'ट',
+  'ठ',
+  'ड',
+  'ढ',
+  'ण',
+  'त',
+  'थ',
+  'द',
+  'ध',
+  'न',
+]);
+
+/**
+ * Preserves the original Sanskrit text including sandhi, punctuation,
+ * avagraha, and word order without translating or altering wording.
+ */
 export function prepareSanskritForIndicTts(text: string): string {
-  return text
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/॥/g, '. ')
-    .replace(/।/g, ', ')
-    .replace(/ऽ/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 /**
- * Converts Devanagari Sanskrit text into readable Indian-English phonetic
- * spelling so en-IN / fallback voices articulate Sanskrit vowels and visargas
- * clearly when native sa-IN / hi-IN voices are unavailable.
+ * Converts Devanagari Sanskrit text into Classical Sanskrit phonetic syllables
+ * for browser fallback voices when a native `sa-IN` voice is absent.
+ * Avoids Hindi schwa deletion (`बल` -> `bala`, `धर्मः` -> `dharmaha`, `ज्ञानम्` -> `jnyaanam`).
  */
 export function devanagariToIndicPhonetic(text: string): string {
   const cleaned = prepareSanskritForIndicTts(text);
   const chars = Array.from(cleaned);
   let out = '';
+  let lastVowelSound = 'a';
 
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
     const next = chars[i + 1];
+
+    // Special Sanskrit conjuncts with distinct Classical pronunciation
+    if (ch === 'ज' && next === VIRAMA && chars[i + 2] === 'ञ') {
+      out += 'jnya';
+      const after = chars[i + 3];
+      if (after === VIRAMA) {
+        out = out.slice(0, -1);
+        i += 3;
+      } else if (after && PHONETIC_MATRAS[after]) {
+        out = out.slice(0, -1) + PHONETIC_MATRAS[after];
+        lastVowelSound = PHONETIC_MATRAS[after];
+        i += 3;
+      } else {
+        lastVowelSound = 'a';
+        i += 2;
+      }
+      continue;
+    }
 
     if (PHONETIC_CONSONANTS[ch]) {
       out += PHONETIC_CONSONANTS[ch];
       if (next === VIRAMA) {
         i++;
       } else if (next && PHONETIC_MATRAS[next]) {
-        out += PHONETIC_MATRAS[next];
+        const mSound = PHONETIC_MATRAS[next];
+        out += mSound;
+        lastVowelSound = mSound;
         i++;
       } else {
+        // Strictly preserve inherent short 'a' (never Hindi schwa deletion)
         out += 'a';
+        lastVowelSound = 'a';
       }
     } else if (PHONETIC_VOWELS[ch]) {
-      out += PHONETIC_VOWELS[ch];
+      const vSound = PHONETIC_VOWELS[ch];
+      out += vSound;
+      lastVowelSound = vSound;
     } else if (PHONETIC_MATRAS[ch]) {
-      out += PHONETIC_MATRAS[ch];
+      const mSound = PHONETIC_MATRAS[ch];
+      out += mSound;
+      lastVowelSound = mSound;
     } else if (ch === 'ं') {
-      out += 'm';
+      const lookahead = next === ' ' ? chars[i + 2] : next;
+      if (lookahead && VELAR_SET.has(lookahead)) {
+        out += 'ng';
+      } else if (lookahead && DENTAL_PALATAL_SET.has(lookahead)) {
+        out += 'n';
+      } else {
+        out += 'm';
+      }
     } else if (ch === 'ँ') {
       out += 'n';
     } else if (ch === 'ः') {
-      out += 'ha';
+      out += VISARGA_ECHO_BY_VOWEL[lastVowelSound] ?? 'ha';
     } else if (ch === 'ॐ') {
       out += 'om';
+      lastVowelSound = 'o';
+    } else if (ch === 'ऽ') {
+      out += ' ';
+    } else if (ch === '।' || ch === '॥') {
+      out += ch === '॥' ? '. ' : ', ';
     } else if (ch === VIRAMA) {
-      // skip
+      // skip stray virama
     } else {
       out += ch;
     }
@@ -586,4 +658,5 @@ export function devanagariToIndicPhonetic(text: string): string {
 
   return out.replace(/\s+/g, ' ').trim();
 }
+
 

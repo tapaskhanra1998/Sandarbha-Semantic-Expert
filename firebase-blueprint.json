@@ -163,6 +163,12 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "reviewerEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -244,6 +250,10 @@
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "targetType": {
+          "type": "string",
+          "enum": ["meaning", "sentence_mcq"]
+        },
         "word_id": {
           "type": "string",
           "minLength": 1,
@@ -252,6 +262,18 @@
         },
         "meaning_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "entry_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "mcq_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sentence_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
         "word": { "type": "string", "minLength": 1, "maxLength": 120 },
         "sourceName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "sourceRef": { "type": "string", "maxLength": 120 },
@@ -263,6 +285,16 @@
         "suggestedMeaningEn": { "type": "string", "minLength": 1, "maxLength": 500 },
         "suggestedMeaningSa": { "type": "string", "maxLength": 500 },
         "suggestedExampleSa": { "type": "string", "maxLength": 600 },
+        "originalTargetWord": { "type": "string", "maxLength": 120 },
+        "suggestedTargetWord": { "type": "string", "maxLength": 120 },
+        "originalTranslationEn": { "type": "string", "maxLength": 500 },
+        "suggestedTranslationEn": { "type": "string", "maxLength": 500 },
+        "originalContextClueSa": { "type": "string", "maxLength": 500 },
+        "suggestedContextClueSa": { "type": "string", "maxLength": 500 },
+        "originalGrammaticalClue": { "type": "string", "maxLength": 500 },
+        "suggestedGrammaticalClue": { "type": "string", "maxLength": 500 },
+        "originalWhyCorrect": { "type": "string", "maxLength": 600 },
+        "suggestedWhyCorrect": { "type": "string", "maxLength": 600 },
         "reason": { "type": "string", "minLength": 1, "maxLength": 500 },
         "submittedByUid": {
           "type": "string",

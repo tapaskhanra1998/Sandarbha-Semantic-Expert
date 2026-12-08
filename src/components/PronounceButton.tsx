@@ -1,6 +1,7 @@
-import { Loader2, Square, Volume2 } from 'lucide-react';
+import { Loader2, Pause, Play, RotateCcw, Volume2 } from 'lucide-react';
 import {
   clearSpeechError,
+  replaySanskrit,
   setGeminiVoice,
   setSpeechSpeed,
   setTtsEnginePreference,
@@ -32,13 +33,22 @@ export function PronounceButton({
   const isCurrent = speech.activeKey === speechKey && speech.phase !== 'idle';
   const isLoading = isCurrent && speech.phase === 'loading';
   const isSpeaking = isCurrent && speech.phase === 'speaking';
+  const isPaused = isCurrent && speech.phase === 'paused';
+  const isCachedOrLast =
+    speech.lastPlayedKey === speechKey || speech.cachedKeys.includes(speechKey);
+  const showReplay = isSpeaking || isPaused || isCachedOrLast;
 
   const sizeClasses =
     size === 'sm'
       ? label
-        ? 'min-h-[40px] sm:min-h-[34px] px-2.5 py-1.5 text-xs'
-        : 'min-h-[40px] min-w-[40px] sm:min-h-[32px] sm:min-w-[32px] p-1.5 text-xs'
-      : 'min-h-[44px] px-3.5 py-2 text-xs font-medium';
+        ? 'min-h-[38px] sm:min-h-[32px] px-2.5 py-1 text-xs'
+        : 'min-h-[38px] min-w-[38px] sm:min-h-[30px] sm:min-w-[30px] p-1.5 text-xs'
+      : 'min-h-[42px] px-3.5 py-2 text-xs font-medium';
+
+  const replaySizeClasses =
+    size === 'sm'
+      ? 'min-h-[38px] min-w-[36px] sm:min-h-[30px] sm:min-w-[30px] p-1.5'
+      : 'min-h-[42px] min-w-[38px] p-2';
 
   const variantClasses = isCurrent
     ? 'border-[#1E40AF] bg-[#EEF2FF] text-[#1E3A8A] shadow-xs'
@@ -46,31 +56,58 @@ export function PronounceButton({
     ? 'border-[#1E40AF]/30 bg-[#EEF2FF]/70 text-[#1E3A8A] hover:bg-[#E0E7FF] hover:border-[#1E40AF]/60'
     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF]';
 
-  const ariaLabel = isCurrent
-    ? `Stop Indic pronunciation of ${text}`
-    : `Listen to Indic pronunciation of ${text}`;
+  const ariaLabel = isLoading
+    ? `Generating Sanskrit pronunciation of ${text}`
+    : isSpeaking
+    ? `Pause pronunciation of ${text}`
+    : isPaused
+    ? `Resume pronunciation of ${text}`
+    : `Listen to Sanskrit pronunciation of ${text}`;
 
   return (
-    <button
-      type="button"
-      onClick={(e) => {
-        e.stopPropagation();
-        void speakSanskrit({ key: speechKey, text, transliteration });
-      }}
-      aria-label={ariaLabel}
-      aria-pressed={isCurrent}
-      title={ariaLabel}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] ${sizeClasses} ${variantClasses} ${className}`}
-    >
-      {isLoading ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-      ) : isSpeaking ? (
-        <Square className="h-3 w-3 fill-current shrink-0" />
-      ) : (
-        <Volume2 className="h-3.5 w-3.5 shrink-0" />
+    <span className={`inline-flex items-center gap-1 shrink-0 ${className}`}>
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          void speakSanskrit({ key: speechKey, text, transliteration });
+        }}
+        aria-label={ariaLabel}
+        aria-pressed={isSpeaking || isPaused}
+        title={ariaLabel}
+        className={`inline-flex items-center justify-center gap-1.5 rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] ${sizeClasses} ${variantClasses}`}
+      >
+        {isLoading ? (
+          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+        ) : isSpeaking ? (
+          <Pause className="h-3.5 w-3.5 shrink-0" />
+        ) : isPaused ? (
+          <Play className="h-3.5 w-3.5 fill-current shrink-0" />
+        ) : (
+          <Volume2 className="h-3.5 w-3.5 shrink-0" />
+        )}
+        {label && (
+          <span>
+            {isLoading ? 'Loading…' : isSpeaking ? 'Pause' : isPaused ? 'Resume' : label}
+          </span>
+        )}
+      </button>
+
+      {showReplay && !isLoading && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void replaySanskrit({ key: speechKey, text, transliteration });
+          }}
+          aria-label={`Replay Sanskrit pronunciation of ${text}`}
+          title="Replay from cache"
+          className={`inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#1E40AF] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] ${replaySizeClasses}`}
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+        </button>
       )}
-      {label && <span>{isSpeaking ? 'Stop' : isLoading ? 'Loading…' : label}</span>}
-    </button>
+    </span>
   );
 }
 
@@ -96,7 +133,7 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
       {/* Pace Selector: Normal vs Slow learner cadence */}
       <div
         role="group"
-        aria-label="Pronunciation speed"
+        aria-label="Sanskrit pronunciation speed"
         className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5"
       >
         <button
@@ -108,7 +145,7 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          1× Indic
+          1× Sanskrit
         </button>
         <button
           type="button"
@@ -126,16 +163,16 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
       {!compact && speech.serverTtsConfigured === true && (
         <div className="inline-flex items-center gap-1.5">
           <select
-            aria-label="Indic pronunciation voice engine"
+            aria-label="Sanskrit pronunciation voice engine"
             value={speech.enginePreference}
             onChange={(e) =>
               setTtsEnginePreference(e.target.value as 'auto' | 'gemini' | 'browser')
             }
             className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 focus:border-[#1E40AF] focus:outline-none"
           >
-            <option value="auto">Auto (HD Indic AI)</option>
-            <option value="gemini">HD Indic AI</option>
-            <option value="browser">Device Indic Voice</option>
+            <option value="auto">Auto (HD Sanskrit AI)</option>
+            <option value="gemini">HD Sanskrit AI</option>
+            <option value="browser">Device Sanskrit Voice</option>
           </select>
 
           {usingGemini && (
@@ -157,7 +194,7 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
 
       {!compact && !usingGemini && speech.browserVoiceLang && (
         <span className="font-mono-tabular text-[11px] text-slate-500">
-          Voice: {speech.browserVoiceLang}
+          Voice: Sanskrit ({speech.browserVoiceLang})
         </span>
       )}
     </div>
@@ -179,7 +216,7 @@ export function SpeechErrorBanner() {
               onClick={() => setTtsEnginePreference('browser')}
               className="font-semibold text-[#1E40AF] underline cursor-pointer"
             >
-              Use Device Indic Voice
+              Use Device Sanskrit Voice
             </button>
           )}
           <button

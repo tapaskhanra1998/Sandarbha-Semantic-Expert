@@ -1,7 +1,21 @@
-import { ArrowRight, CheckCircle2, Compass, LineChart, RotateCcw, XCircle } from 'lucide-react';
-import type { HydratedMcq } from '../../shared/types.js';
+import { useEffect, useState } from 'react';
+import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Compass,
+  Edit3,
+  LineChart,
+  RotateCcw,
+  XCircle,
+} from 'lucide-react';
+import type { HydratedMcq, WordCorrectionRecord } from '../../shared/types.js';
+import { useAuth } from '../contexts/AuthContext.js';
+import { db } from '../firebase.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
 import { PronounceButton } from '../components/PronounceButton.js';
+import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
+import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 interface AnswerExplanationScreenProps {
   mcq: HydratedMcq | null;
@@ -22,6 +36,50 @@ export function AnswerExplanationScreen({
   onExploreWord,
   onViewProgress,
 }: AnswerExplanationScreenProps) {
+  const { user } = useAuth();
+  const [correctionOpen, setCorrectionOpen] = useState(false);
+  const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);
+  const [myCorrection, setMyCorrection] = useState<WordCorrectionRecord | null>(null);
+
+  const mcqId = mcq?.mcq_id;
+  useEffect(() => {
+    setCorrectionBanner(null);
+    if (!user?.emailVerified || !mcqId) {
+      setMyCorrection(null);
+      return;
+    }
+    const uid = user.uid;
+    let active = true;
+    async function loadExisting() {
+      try {
+        const q = query(
+          collection(db, 'word_corrections'),
+          where('submittedByUid', '==', uid),
+          limit(50)
+        );
+        const snap = await getDocs(q);
+        if (!active) return;
+        const matched: WordCorrectionRecord[] = [];
+        snap.forEach((docSnap) => {
+          const parsed = parseWordCorrectionDoc(docSnap.data() as Record<string, unknown>);
+          if (parsed && (parsed.mcq_id === mcqId || parsed.meaning_id === mcqId)) {
+            matched.push(parsed);
+          }
+        });
+        matched.sort((a, b) =>
+          (b.createdAtIso ?? b.correction_id).localeCompare(a.createdAtIso ?? a.correction_id)
+        );
+        setMyCorrection(matched[0] ?? null);
+      } catch {
+        // Ignore if none found
+      }
+    }
+    void loadExisting();
+    return () => {
+      active = false;
+    };
+  }, [user, mcqId]);
+
   if (!mcq) {
     return (
       <div className="mx-auto max-w-2xl rounded-xl border border-slate-200 bg-white p-8 text-center space-y-4">
@@ -53,15 +111,63 @@ export function AnswerExplanationScreen({
             Why This Meaning Fits the Context
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => onExploreWord(mcq.word_id)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
-        >
-          <Compass className="h-3.5 w-3.5" />
-          Explore {mcq.word} ({mcq.transliteration})
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCorrectionOpen(true)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] cursor-pointer"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            Suggest Sentence Correction
+          </button>
+          <button
+            type="button"
+            onClick={() => onExploreWord(mcq.word_id)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 cursor-pointer"
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Explore {mcq.word} ({mcq.transliteration})
+          </button>
+        </div>
       </div>
+
+      {correctionBanner && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900">
+          <span>{correctionBanner}</span>
+          <button
+            type="button"
+            onClick={() => setCorrectionBanner(null)}
+            className="underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {myCorrection && (
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
+          Your correction for {mcq.mcq_id}:{' '}
+          <span
+            className={`font-semibold ${
+              myCorrection.status === 'pending'
+                ? 'text-amber-700'
+                : myCorrection.status === 'rejected'
+                ? 'text-red-700'
+                : 'text-emerald-700'
+            }`}
+          >
+            {myCorrection.status === 'pending'
+              ? 'Pending admin review'
+              : myCorrection.status === 'rejected'
+              ? 'Rejected by admin'
+              : myCorrection.status === 'edited_accepted'
+              ? 'Edited & accepted by admin'
+              : 'Accepted by admin'}
+          </span>
+          {myCorrection.reviewedByEmail && ` (${myCorrection.reviewedByEmail})`}
+          {myCorrection.adminComment && ` — ${myCorrection.adminComment}`}
+        </div>
+      )}
 
       {/* Result Banner (icon + explicit text, never color alone) */}
       <div
@@ -234,6 +340,20 @@ export function AnswerExplanationScreen({
           </button>
         </div>
       </div>
+
+      {correctionOpen && (
+        <WordCorrectionModal
+          key={mcq.mcq_id}
+          mcq={mcq}
+          onClose={() => setCorrectionOpen(false)}
+          onSubmitted={(record) => {
+            setMyCorrection(record);
+            setCorrectionBanner(
+              `Sentence correction submitted for ${record.mcq_id} ("${record.word}"). The admin has been notified for review.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,8 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import {
-  devanagariToIndicPhonetic,
-  prepareSanskritForIndicTts,
-} from '../../shared/sanskrit.js';
+import { devanagariToIndicPhonetic } from '../../shared/sanskrit.js';
 
 export type TtsEnginePreference = 'auto' | 'gemini' | 'browser';
 export type SpeechSpeed = 'normal' | 'slow';
@@ -10,7 +7,9 @@ export type GeminiVoiceName = 'Kore' | 'Charon' | 'Puck' | 'Fenrir' | 'Zephyr';
 
 export interface SpeechEngineState {
   activeKey: string | null;
-  phase: 'idle' | 'loading' | 'speaking';
+  lastPlayedKey: string | null;
+  activeMode: 'audio' | 'speech' | null;
+  phase: 'idle' | 'loading' | 'speaking' | 'paused';
   enginePreference: TtsEnginePreference;
   speed: SpeechSpeed;
   geminiVoice: GeminiVoiceName;
@@ -18,13 +17,18 @@ export interface SpeechEngineState {
   browserSpeechSupported: boolean;
   browserVoiceName: string | null;
   browserVoiceLang: string | null;
+  cachedKeys: string[];
   error: string | null;
 }
 
 const STORAGE_ENGINE_KEY = 'sandarbha_tts_engine_v1';
 const STORAGE_SPEED_KEY = 'sandarbha_tts_speed_v1';
 const STORAGE_VOICE_KEY = 'sandarbha_tts_voice_v1';
-const MAX_AUDIO_CACHE = 80;
+const MAX_AUDIO_CACHE = 150;
+
+// 1-sample silent PCM WAV used to unlock HTMLAudioElement synchronously on iOS Safari / Android Chrome
+const SILENT_WAV_DATA_URI =
+  'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
 
 function readStoredEngine(): TtsEnginePreference {
   try {
@@ -49,7 +53,13 @@ function readStoredSpeed(): SpeechSpeed {
 function readStoredVoice(): GeminiVoiceName {
   try {
     const val = localStorage.getItem(STORAGE_VOICE_KEY);
-    if (val === 'Kore' || val === 'Charon' || val === 'Puck' || val === 'Fenrir' || val === 'Zephyr') {
+    if (
+      val === 'Kore' ||
+      val === 'Charon' ||
+      val === 'Puck' ||
+      val === 'Fenrir' ||
+      val === 'Zephyr'
+    ) {
       return val;
     }
   } catch {
@@ -59,21 +69,35 @@ function readStoredVoice(): GeminiVoiceName {
 }
 
 const audioCache = new Map<string, string>();
-let currentAudio: HTMLAudioElement | null = null;
+const browserCache = new Map<
+  string,
+  { spokenText: string; voice: SpeechSynthesisVoice | null; lang: string }
+>();
+
+let sharedAudioEl: HTMLAudioElement | null = null;
+let mobileAudioUnlocked = false;
+let currentSpeechReq: { key: string; text: string; transliteration?: string } | null = null;
 let serverProbeStarted = false;
 let voicesInitStarted = false;
+let pendingSpeakTimer: number | null = null;
+let playbackNonce = 0;
 
 let state: SpeechEngineState = {
   activeKey: null,
+  lastPlayedKey: null,
+  activeMode: null,
   phase: 'idle',
   enginePreference: typeof window !== 'undefined' ? readStoredEngine() : 'auto',
   speed: typeof window !== 'undefined' ? readStoredSpeed() : 'normal',
   geminiVoice: typeof window !== 'undefined' ? readStoredVoice() : 'Kore',
   serverTtsConfigured: null,
   browserSpeechSupported:
-    typeof window !== 'undefined' && 'speechSynthesis' in window && 'SpeechSynthesisUtterance' in window,
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window &&
+    'SpeechSynthesisUtterance' in window,
   browserVoiceName: null,
   browserVoiceLang: null,
+  cachedKeys: [],
   error: null,
 };
 
@@ -99,42 +123,87 @@ export function useSpeechEngineState(): SpeechEngineState {
   return useSyncExternalStore(subscribeSpeechState, getSpeechState, getSpeechState);
 }
 
-function scoreIndicVoice(voice: SpeechSynthesisVoice): number {
+function getOrCreateSharedAudio(): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+  if (!sharedAudioEl) {
+    sharedAudioEl = new Audio();
+    sharedAudioEl.preload = 'auto';
+    sharedAudioEl.setAttribute('playsinline', '');
+  }
+  return sharedAudioEl;
+}
+
+/**
+ * Unlocks HTMLAudioElement synchronously inside a user tap/click gesture so mobile
+ * Safari & Chrome permit audio playback even after an async /api/tts fetch.
+ */
+function primeMobileAudioGesture() {
+  const audio = getOrCreateSharedAudio();
+  if (!audio || mobileAudioUnlocked) return;
+  try {
+    audio.src = SILENT_WAV_DATA_URI;
+    audio.muted = true;
+    const p = audio.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        audio.pause();
+        audio.currentTime = 0;
+        audio.muted = false;
+        mobileAudioUnlocked = true;
+      }).catch(() => {
+        audio.muted = false;
+      });
+    }
+  } catch {
+    audio.muted = false;
+  }
+}
+
+function isTrueSanskritVoice(voice: SpeechSynthesisVoice): boolean {
+  const lang = (voice.lang || '').toLowerCase();
+  const name = (voice.name || '').toLowerCase();
+  return (
+    lang === 'sa' ||
+    lang === 'sa-in' ||
+    name.includes('sanskrit') ||
+    name.includes('samskrit')
+  );
+}
+
+/**
+ * Ranks available browser voices for Sanskrit pronunciation:
+ * 1. Genuine Sanskrit (`sa-IN` / `sa`) receives raw Devanagari.
+ * 2. Otherwise prioritize Indian English (`en-IN` — Rishi, Neerja, Prabhat, Google India)
+ *    with Classical Sanskrit phonetic spelling so Hindi (`hi-IN`) voices are NEVER given
+ *    raw Devanagari (preventing Hindi schwa deletion and `ज्ञ` -> `gya` mispronunciation).
+ */
+function scoreSanskritFallbackVoice(voice: SpeechSynthesisVoice): number {
   const lang = (voice.lang || '').toLowerCase();
   const name = (voice.name || '').toLowerCase();
   let score = 0;
 
-  if (lang === 'sa-in' || lang === 'sa') {
-    score = 1000;
-  } else if (lang === 'hi-in' || lang === 'hi') {
-    score = 850;
-  } else if (lang === 'mr-in' || lang === 'mr' || lang === 'ne-in' || lang === 'ne') {
-    // Marathi & Nepali voices natively articulate Devanagari script with clear Indic phonology
-    score = 780;
+  if (isTrueSanskritVoice(voice)) {
+    score = 1200;
   } else if (lang === 'en-in') {
-    score = 520;
-  } else if (
-    lang.endsWith('-in') ||
-    /^(kn|te|ta|ml|bn|gu|pa|or|as)/.test(lang)
-  ) {
-    score = 450;
+    score = 800;
+  } else if (lang.startsWith('en-gb') || lang.startsWith('en-au')) {
+    score = 480;
   } else if (lang.startsWith('en')) {
-    score = 100;
+    score = 420;
+  } else if (lang === 'hi-in' || lang === 'hi' || lang.endsWith('-in')) {
+    // Kept below en-IN because passing Devanagari to Hindi triggers schwa deletion
+    score = 220;
   }
 
-  // Boost higher-quality Indic voices across macOS, Windows, Chrome, and Android
   if (
     name.includes('google') ||
     name.includes('natural') ||
-    name.includes('swara') ||
-    name.includes('madhur') ||
-    name.includes('hemant') ||
-    name.includes('lekha') ||
     name.includes('rishi') ||
     name.includes('veena') ||
     name.includes('neerja') ||
     name.includes('prabhat') ||
-    name.includes('kalpana')
+    name.includes('isha') ||
+    name.includes('sangeeta')
   ) {
     score += 40;
   }
@@ -142,17 +211,19 @@ function scoreIndicVoice(voice: SpeechSynthesisVoice): number {
   return score;
 }
 
-export function pickBestIndicBrowserVoice(): SpeechSynthesisVoice | null {
+export function pickBestSanskritBrowserVoice(): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
   if (!voices.length) return null;
 
-  const sorted = [...voices].sort((a, b) => scoreIndicVoice(b) - scoreIndicVoice(a));
+  const sorted = [...voices].sort(
+    (a, b) => scoreSanskritFallbackVoice(b) - scoreSanskritFallbackVoice(a)
+  );
   return sorted[0] ?? null;
 }
 
 function refreshBrowserVoiceMetadata() {
-  const best = pickBestIndicBrowserVoice();
+  const best = pickBestSanskritBrowserVoice();
   if (best) {
     updateState({
       browserVoiceName: best.name,
@@ -207,6 +278,9 @@ export function setSpeechSpeed(speed: SpeechSpeed) {
   } catch {
     // ignore
   }
+  if (sharedAudioEl && state.activeMode === 'audio') {
+    sharedAudioEl.playbackRate = speed === 'slow' ? 0.78 : 1.0;
+  }
   updateState({ speed, error: null });
 }
 
@@ -223,16 +297,96 @@ export function clearSpeechError() {
   updateState({ error: null });
 }
 
-export function stopSpeech() {
-  if (currentAudio) {
-    currentAudio.pause();
-    currentAudio.currentTime = 0;
-    currentAudio = null;
+function cancelInternalPlayback(clearActiveKey = true) {
+  playbackNonce += 1;
+  if (pendingSpeakTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(pendingSpeakTimer);
+    pendingSpeakTimer = null;
   }
+
+  if (sharedAudioEl) {
+    sharedAudioEl.onended = null;
+    sharedAudioEl.onerror = null;
+    sharedAudioEl.pause();
+    try {
+      sharedAudioEl.currentTime = 0;
+    } catch {
+      // ignore if media not loaded yet
+    }
+  }
+
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-    window.speechSynthesis.cancel();
+    if (window.speechSynthesis.speaking || window.speechSynthesis.pending || window.speechSynthesis.paused) {
+      window.speechSynthesis.cancel();
+    }
   }
-  updateState({ activeKey: null, phase: 'idle' });
+
+  if (clearActiveKey) {
+    updateState({ activeKey: null, activeMode: null, phase: 'idle' });
+  }
+}
+
+export function stopSpeech() {
+  cancelInternalPlayback(true);
+}
+
+export function pauseSpeech() {
+  if (state.phase !== 'speaking' || !state.activeKey) return;
+
+  if (state.activeMode === 'audio' && sharedAudioEl) {
+    sharedAudioEl.pause();
+    updateState({ phase: 'paused' });
+    return;
+  }
+
+  if (
+    state.activeMode === 'speech' &&
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window
+  ) {
+    // On mobile browsers where speechSynthesis.pause() is unreliable, pause() marks state paused
+    // and resumeSpeech() cleanly resumes or restarts from cached phonetic form if needed.
+    try {
+      window.speechSynthesis.pause();
+    } catch {
+      // ignore
+    }
+    updateState({ phase: 'paused' });
+  }
+}
+
+export async function resumeSpeech() {
+  if (state.phase !== 'paused' || !state.activeKey) return;
+
+  if (state.activeMode === 'audio' && sharedAudioEl) {
+    try {
+      sharedAudioEl.playbackRate = state.speed === 'slow' ? 0.78 : 1.0;
+      await sharedAudioEl.play();
+      updateState({ phase: 'speaking', error: null });
+    } catch (err) {
+      updateState({
+        phase: 'idle',
+        activeKey: null,
+        activeMode: null,
+        error: err instanceof Error ? err.message : 'Unable to resume Sanskrit audio.',
+      });
+    }
+    return;
+  }
+
+  if (
+    state.activeMode === 'speech' &&
+    typeof window !== 'undefined' &&
+    'speechSynthesis' in window
+  ) {
+    if (window.speechSynthesis.paused) {
+      window.speechSynthesis.resume();
+      updateState({ phase: 'speaking', error: null });
+    } else if (currentSpeechReq && currentSpeechReq.key === state.activeKey) {
+      // Fallback for mobile browsers (e.g. Android WebView/Chrome) where pause() cancelled utterance
+      speakViaBrowserSanskritVoice(currentSpeechReq.key, currentSpeechReq.text);
+    }
+  }
 }
 
 function base64ToWavObjectUrl(base64: string, mimeType = 'audio/wav'): string {
@@ -245,7 +399,7 @@ function base64ToWavObjectUrl(base64: string, mimeType = 'audio/wav'): string {
   return URL.createObjectURL(blob);
 }
 
-function setCachedAudioUrl(key: string, url: string) {
+function setCachedAudioUrl(cacheKey: string, speechKey: string, url: string) {
   if (audioCache.size >= MAX_AUDIO_CACHE) {
     const oldestKey = audioCache.keys().next().value;
     if (oldestKey) {
@@ -254,25 +408,38 @@ function setCachedAudioUrl(key: string, url: string) {
       audioCache.delete(oldestKey);
     }
   }
-  audioCache.set(key, url);
+  audioCache.set(cacheKey, url);
+  if (!state.cachedKeys.includes(speechKey)) {
+    updateState({ cachedKeys: [...state.cachedKeys, speechKey] });
+  }
 }
 
 async function speakViaGeminiServer(
   key: string,
-  text: string,
-  transliteration?: string
+  originalText: string,
+  transliteration?: string,
+  nonce?: number
 ): Promise<void> {
-  const slow = state.speed === 'slow';
+  const audio = getOrCreateSharedAudio();
+  if (!audio) {
+    throw new Error('Audio playback is unavailable in this browser.');
+  }
+
   const voice = state.geminiVoice;
-  const cacheKey = `${voice}|${slow ? 'slow' : 'normal'}|${text}`;
+  const cacheKey = `${voice}|${originalText}`;
   let audioUrl = audioCache.get(cacheKey);
 
   if (!audioUrl) {
-    updateState({ activeKey: key, phase: 'loading', error: null });
+    updateState({ activeKey: key, activeMode: 'audio', phase: 'loading', error: null });
     const resp = await fetch('/api/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text, transliteration, slow, voice }),
+      body: JSON.stringify({
+        text: originalText,
+        transliteration,
+        slow: state.speed === 'slow',
+        voice,
+      }),
     });
     const data = (await resp.json().catch(() => ({}))) as {
       audioBase64?: string;
@@ -283,36 +450,47 @@ async function speakViaGeminiServer(
       throw new Error(data.error || `Audio request failed (HTTP ${resp.status}).`);
     }
     audioUrl = base64ToWavObjectUrl(data.audioBase64, data.mimeType || 'audio/wav');
-    setCachedAudioUrl(cacheKey, audioUrl);
+    setCachedAudioUrl(cacheKey, key, audioUrl);
+  } else if (!state.cachedKeys.includes(key)) {
+    updateState({ cachedKeys: [...state.cachedKeys, key] });
   }
 
-  // Bail out cleanly if user stopped or switched before audio arrived
-  if (state.activeKey !== key) return;
+  // Bail out cleanly if user switched/stopped before audio arrived
+  if (nonce !== undefined && playbackNonce !== nonce) return;
 
-  const audio = new Audio(audioUrl);
-  currentAudio = audio;
-  updateState({ activeKey: key, phase: 'speaking', error: null });
+  audio.src = audioUrl;
+  audio.currentTime = 0;
+  audio.playbackRate = state.speed === 'slow' ? 0.78 : 1.0;
+  if ('preservesPitch' in audio) {
+    audio.preservesPitch = true;
+  }
+
+  updateState({
+    activeKey: key,
+    lastPlayedKey: key,
+    activeMode: 'audio',
+    phase: 'speaking',
+    error: null,
+  });
 
   await new Promise<void>((resolve, reject) => {
     audio.onended = () => {
-      if (currentAudio === audio) {
-        currentAudio = null;
-        updateState({ activeKey: null, phase: 'idle' });
+      if (state.activeKey === key) {
+        updateState({ activeKey: null, activeMode: null, phase: 'idle', lastPlayedKey: key });
       }
       resolve();
     };
     audio.onerror = () => {
-      if (currentAudio === audio) {
-        currentAudio = null;
-        updateState({ activeKey: null, phase: 'idle' });
+      if (state.activeKey === key) {
+        updateState({ activeKey: null, activeMode: null, phase: 'idle' });
       }
-      reject(new Error('Could not play synthesized audio stream.'));
+      reject(new Error('Could not play generated Sanskrit audio.'));
     };
     audio.play().catch(reject);
   });
 }
 
-function speakViaBrowserIndicVoice(key: string, text: string) {
+function speakViaBrowserSanskritVoice(key: string, originalText: string) {
   if (
     typeof window === 'undefined' ||
     !('speechSynthesis' in window) ||
@@ -320,63 +498,136 @@ function speakViaBrowserIndicVoice(key: string, text: string) {
   ) {
     updateState({
       activeKey: null,
+      activeMode: null,
       phase: 'idle',
       error: 'Speech playback is not supported in this browser.',
     });
     return;
   }
 
-  window.speechSynthesis.cancel();
-  const voice = pickBestIndicBrowserVoice();
-  const langLower = (voice?.lang || '').toLowerCase();
-  const supportsDevanagari =
-    langLower.startsWith('sa') ||
-    langLower.startsWith('hi') ||
-    langLower.startsWith('mr') ||
-    langLower.startsWith('ne');
+  const cached = browserCache.get(key);
+  let voice = cached?.voice ?? pickBestSanskritBrowserVoice();
+  let spokenText = cached?.spokenText;
+  let lang = cached?.lang;
 
-  const spokenText = supportsDevanagari
-    ? prepareSanskritForIndicTts(text)
-    : devanagariToIndicPhonetic(text);
-
-  const utterance = new SpeechSynthesisUtterance(spokenText);
-  if (voice) {
-    utterance.voice = voice;
-    utterance.lang = voice.lang;
-  } else {
-    utterance.lang = 'hi-IN';
+  if (!spokenText) {
+    const hasTrueSanskrit = voice ? isTrueSanskritVoice(voice) : false;
+    spokenText = hasTrueSanskrit ? originalText : devanagariToIndicPhonetic(originalText);
+    lang = hasTrueSanskrit ? voice?.lang || 'sa-IN' : voice?.lang || 'en-IN';
+    browserCache.set(key, { spokenText, voice, lang });
   }
 
-  // Measured learner pacing; slightly slower for clear Indic syllable enunciation
-  utterance.rate = state.speed === 'slow' ? 0.74 : 0.92;
-  utterance.pitch = 1.0;
+  if (!state.cachedKeys.includes(key)) {
+    updateState({ cachedKeys: [...state.cachedKeys, key] });
+  }
 
-  if (voice) {
+  const wasBusy =
+    window.speechSynthesis.speaking ||
+    window.speechSynthesis.pending ||
+    window.speechSynthesis.paused;
+
+  if (wasBusy) {
+    window.speechSynthesis.cancel();
+  }
+
+  const runSpeak = () => {
+    const utterance = new SpeechSynthesisUtterance(spokenText);
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    } else if (lang) {
+      utterance.lang = lang;
+    }
+
+    // Measured Classical Sanskrit pacing preserving vowel quantities
+    utterance.rate = state.speed === 'slow' ? 0.72 : 0.88;
+    utterance.pitch = 1.0;
+
+    if (voice) {
+      updateState({
+        browserVoiceName: voice.name,
+        browserVoiceLang: voice.lang,
+      });
+    }
+
     updateState({
-      browserVoiceName: voice.name,
-      browserVoiceLang: voice.lang,
+      activeKey: key,
+      lastPlayedKey: key,
+      activeMode: 'speech',
+      phase: 'speaking',
+      error: null,
     });
+
+    utterance.onend = () => {
+      if (state.activeKey === key) {
+        updateState({ activeKey: null, activeMode: null, phase: 'idle', lastPlayedKey: key });
+      }
+    };
+
+    utterance.onerror = (ev) => {
+      if (state.activeKey === key) {
+        const msg =
+          ev.error && ev.error !== 'interrupted' && ev.error !== 'canceled'
+            ? `Browser voice playback error (${ev.error}).`
+            : null;
+        updateState({ activeKey: null, activeMode: null, phase: 'idle', error: msg });
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  };
+
+  // On Android Chrome, calling speak() immediately after cancel() can drop audio; wait 60ms if busy.
+  // When idle, call speak() synchronously in the click event so iOS Safari permits playback.
+  if (wasBusy) {
+    pendingSpeakTimer = window.setTimeout(() => {
+      pendingSpeakTimer = null;
+      runSpeak();
+    }, 60);
+  } else {
+    runSpeak();
+  }
+}
+
+export async function replaySanskrit(options: {
+  key: string;
+  text: string;
+  transliteration?: string;
+}) {
+  initSpeechSupport();
+  primeMobileAudioGesture();
+
+  const originalText = options.text.trim();
+  if (!originalText) return;
+
+  cancelInternalPlayback(false);
+  const myNonce = playbackNonce;
+  currentSpeechReq = {
+    key: options.key,
+    text: originalText,
+    transliteration: options.transliteration,
+  };
+
+  const shouldUseGemini =
+    state.enginePreference === 'gemini' ||
+    (state.enginePreference === 'auto' && state.serverTtsConfigured === true);
+
+  if (shouldUseGemini) {
+    try {
+      await speakViaGeminiServer(options.key, originalText, options.transliteration, myNonce);
+      return;
+    } catch (err) {
+      updateState({
+        activeKey: null,
+        activeMode: null,
+        phase: 'idle',
+        error: err instanceof Error ? err.message : 'Unable to replay Sanskrit audio.',
+      });
+      return;
+    }
   }
 
-  updateState({ activeKey: key, phase: 'speaking', error: null });
-
-  utterance.onend = () => {
-    if (state.activeKey === key) {
-      updateState({ activeKey: null, phase: 'idle' });
-    }
-  };
-
-  utterance.onerror = (ev) => {
-    if (state.activeKey === key) {
-      const msg =
-        ev.error && ev.error !== 'interrupted' && ev.error !== 'canceled'
-          ? `Browser voice playback error (${ev.error}).`
-          : null;
-      updateState({ activeKey: null, phase: 'idle', error: msg });
-    }
-  };
-
-  window.speechSynthesis.speak(utterance);
+  speakViaBrowserSanskritVoice(options.key, originalText);
 }
 
 export async function speakSanskrit(options: {
@@ -385,35 +636,26 @@ export async function speakSanskrit(options: {
   transliteration?: string;
 }) {
   initSpeechSupport();
+  primeMobileAudioGesture();
 
-  const cleanText = prepareSanskritForIndicTts(options.text);
-  if (!cleanText) return;
+  const originalText = options.text.trim();
+  if (!originalText) return;
 
-  // Clicking the currently active item toggles playback off
-  if (state.activeKey === options.key && state.phase !== 'idle') {
-    stopSpeech();
-    return;
-  }
-
-  stopSpeech();
-
-  const shouldUseGemini =
-    state.enginePreference === 'gemini' ||
-    (state.enginePreference === 'auto' && state.serverTtsConfigured === true);
-
-  if (shouldUseGemini) {
-    try {
-      await speakViaGeminiServer(options.key, cleanText, options.transliteration);
+  // Toggle Play <-> Pause when clicking the active item
+  if (state.activeKey === options.key) {
+    if (state.phase === 'speaking') {
+      pauseSpeech();
       return;
-    } catch (err) {
-      updateState({
-        activeKey: null,
-        phase: 'idle',
-        error: err instanceof Error ? err.message : 'Unable to play Indic AI voice.',
-      });
+    }
+    if (state.phase === 'paused') {
+      await resumeSpeech();
+      return;
+    }
+    if (state.phase === 'loading') {
+      stopSpeech();
       return;
     }
   }
 
-  speakViaBrowserIndicVoice(options.key, cleanText);
+  await replaySanskrit(options);
 }

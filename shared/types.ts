@@ -126,12 +126,16 @@ export interface ImportValidationResult {
 }
 
 export type WordCorrectionStatus = 'pending' | 'accepted' | 'edited_accepted' | 'rejected';
+export type CorrectionTargetType = 'meaning' | 'sentence_mcq';
 
 export interface WordCorrectionRecord {
   correction_id: string;
+  targetType?: CorrectionTargetType;
   word_id: string;
   meaning_id: string;
   entry_id: string;
+  mcq_id?: string;
+  sentence_id?: string;
   word: string;
   sourceName: string;
   sourceRef: string;
@@ -143,6 +147,16 @@ export interface WordCorrectionRecord {
   suggestedMeaningEn: string;
   suggestedMeaningSa: string;
   suggestedExampleSa: string;
+  originalTargetWord?: string;
+  suggestedTargetWord?: string;
+  originalTranslationEn?: string;
+  suggestedTranslationEn?: string;
+  originalContextClueSa?: string;
+  suggestedContextClueSa?: string;
+  originalGrammaticalClue?: string;
+  suggestedGrammaticalClue?: string;
+  originalWhyCorrect?: string;
+  suggestedWhyCorrect?: string;
   reason: string;
   submittedByUid: string;
   submittedByName: string;
@@ -152,5 +166,7 @@ export interface WordCorrectionRecord {
   reviewedByUid?: string;
   reviewedByEmail?: string;
   createdAtIso?: string;
+  updatedAtIso?: string;
 }
+
 

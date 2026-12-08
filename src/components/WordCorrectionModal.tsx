@@ -1,32 +1,60 @@
 import { useState, type FormEvent } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { CheckCircle2, Edit3, LogIn, X } from 'lucide-react';
-import type { MeaningRecord, WordCorrectionRecord } from '../../shared/types.js';
+import type { HydratedMcq, MeaningRecord, WordCorrectionRecord } from '../../shared/types.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { db, handleFirestoreError, OperationType } from '../firebase.js';
 
 interface WordCorrectionModalProps {
-  entry: MeaningRecord | null;
+  entry?: MeaningRecord | null;
+  mcq?: HydratedMcq | null;
+  hideAnswerSpoilers?: boolean;
   onClose: () => void;
   onSubmitted: (record: WordCorrectionRecord) => void;
 }
 
 export function WordCorrectionModal({
-  entry,
+  entry = null,
+  mcq = null,
+  hideAnswerSpoilers = false,
   onClose,
   onSubmitted,
 }: WordCorrectionModalProps) {
   const { user, signingIn, signInWithGoogle } = useAuth();
+  const isSentenceMcq = Boolean(mcq);
 
-  const [suggestedHeadword, setSuggestedHeadword] = useState(entry?.headword ?? '');
-  const [suggestedMeaningEn, setSuggestedMeaningEn] = useState(entry?.meaning_en ?? '');
-  const [suggestedMeaningSa, setSuggestedMeaningSa] = useState(entry?.meaning_sa ?? '');
-  const [suggestedExampleSa, setSuggestedExampleSa] = useState(entry?.example_sa ?? '');
+  // Meaning entry fields
+  const [suggestedHeadword, setSuggestedHeadword] = useState(
+    mcq ? mcq.target_word || mcq.word : entry?.headword ?? ''
+  );
+  const [suggestedMeaningEn, setSuggestedMeaningEn] = useState(
+    mcq ? mcq.options[mcq.correct_index] ?? '' : entry?.meaning_en ?? ''
+  );
+  const [suggestedMeaningSa, setSuggestedMeaningSa] = useState(
+    mcq ? mcq.explanation.context_clue_sa ?? '' : entry?.meaning_sa ?? ''
+  );
+  const [suggestedExampleSa, setSuggestedExampleSa] = useState(
+    mcq ? mcq.sentence_sa ?? '' : entry?.example_sa ?? ''
+  );
+
+  // Sentence/MCQ-specific fields
+  const [suggestedTargetWord, setSuggestedTargetWord] = useState(mcq?.target_word ?? '');
+  const [suggestedTranslationEn, setSuggestedTranslationEn] = useState(mcq?.translation_en ?? '');
+  const [suggestedContextClueSa, setSuggestedContextClueSa] = useState(
+    mcq?.explanation.context_clue_sa ?? ''
+  );
+  const [suggestedGrammaticalClue, setSuggestedGrammaticalClue] = useState(
+    mcq?.explanation.grammatical_clue ?? ''
+  );
+  const [suggestedWhyCorrect, setSuggestedWhyCorrect] = useState(
+    mcq?.explanation.why_correct ?? ''
+  );
+
   const [reason, setReason] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!entry) return null;
+  if (!entry && !mcq) return null;
 
   const isVerifiedAccount = Boolean(user && user.emailVerified && user.email);
 
@@ -34,18 +62,139 @@ export function WordCorrectionModal({
     e.preventDefault();
     if (!user || !user.emailVerified || !user.email) return;
 
+    const cleanReason = reason.trim().slice(0, 500);
+    if (!cleanReason) {
+      setError('Please describe the correction or cite your reference.');
+      return;
+    }
+
+    const submittedByName = (
+      user.displayName ||
+      user.email.split('@')[0] ||
+      'Contributor'
+    ).slice(0, 120);
+    const correctionId = `CORR_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+    if (mcq) {
+      const origTargetWord = (mcq.target_word || mcq.word).trim().slice(0, 120);
+      const origSentenceSa = mcq.sentence_sa.trim().slice(0, 600);
+      const origTranslationEn = mcq.translation_en.trim().slice(0, 500);
+      const origCorrectMeaning = (mcq.options[mcq.correct_index] || '').trim().slice(0, 500);
+      const origContextClueSa = (mcq.explanation.context_clue_sa ?? '').trim().slice(0, 500);
+      const origGrammaticalClue = (mcq.explanation.grammatical_clue ?? '').trim().slice(0, 500);
+      const origWhyCorrect = (mcq.explanation.why_correct ?? '').trim().slice(0, 600);
+
+      const cleanTargetWord = suggestedTargetWord.trim().slice(0, 120);
+      const cleanSentenceSa = suggestedExampleSa.trim().slice(0, 600);
+      const cleanTranslationEn = suggestedTranslationEn.trim().slice(0, 500);
+      const cleanCorrectMeaning = hideAnswerSpoilers
+        ? origCorrectMeaning
+        : suggestedMeaningEn.trim().slice(0, 500);
+      const cleanContextClueSa = hideAnswerSpoilers
+        ? origContextClueSa
+        : suggestedContextClueSa.trim().slice(0, 500);
+      const cleanGrammaticalClue = hideAnswerSpoilers
+        ? origGrammaticalClue
+        : suggestedGrammaticalClue.trim().slice(0, 500);
+      const cleanWhyCorrect = hideAnswerSpoilers
+        ? origWhyCorrect
+        : suggestedWhyCorrect.trim().slice(0, 600);
+
+      if (!cleanTargetWord || !cleanSentenceSa || !cleanTranslationEn || !cleanCorrectMeaning) {
+        setError('Target word, Sanskrit sentence, and English translation cannot be empty.');
+        return;
+      }
+
+      const noChanges =
+        cleanTargetWord === origTargetWord &&
+        cleanSentenceSa === origSentenceSa &&
+        cleanTranslationEn === origTranslationEn &&
+        cleanCorrectMeaning === origCorrectMeaning &&
+        cleanContextClueSa === origContextClueSa &&
+        cleanGrammaticalClue === origGrammaticalClue &&
+        cleanWhyCorrect === origWhyCorrect;
+
+      if (noChanges) {
+        setError('Please modify at least one field before submitting a correction.');
+        return;
+      }
+
+      setSubmitting(true);
+      setError(null);
+
+      const payload = {
+        correction_id: correctionId,
+        targetType: 'sentence_mcq' as const,
+        word_id: mcq.word_id.slice(0, 32),
+        meaning_id: mcq.mcq_id.slice(0, 128),
+        entry_id: `${mcq.mcq_id}/${mcq.sentence_id}`.slice(0, 128),
+        mcq_id: mcq.mcq_id.slice(0, 32),
+        sentence_id: mcq.sentence_id.slice(0, 32),
+        word: (mcq.word || mcq.target_word).slice(0, 120),
+        sourceName: String(mcq.source_name || 'Other').slice(0, 80),
+        sourceRef: String(mcq.source_ref || '').slice(0, 120),
+        originalHeadword: origTargetWord,
+        originalMeaningEn: origCorrectMeaning,
+        originalMeaningSa: origContextClueSa,
+        originalExampleSa: origSentenceSa,
+        suggestedHeadword: cleanTargetWord,
+        suggestedMeaningEn: cleanCorrectMeaning,
+        suggestedMeaningSa: cleanContextClueSa,
+        suggestedExampleSa: cleanSentenceSa,
+        originalTargetWord: origTargetWord,
+        suggestedTargetWord: cleanTargetWord,
+        originalTranslationEn: origTranslationEn,
+        suggestedTranslationEn: cleanTranslationEn,
+        originalContextClueSa: origContextClueSa,
+        suggestedContextClueSa: cleanContextClueSa,
+        originalGrammaticalClue: origGrammaticalClue,
+        suggestedGrammaticalClue: cleanGrammaticalClue,
+        originalWhyCorrect: origWhyCorrect,
+        suggestedWhyCorrect: cleanWhyCorrect,
+        reason: cleanReason,
+        submittedByUid: user.uid,
+        submittedByName,
+        submittedByEmail: user.email.slice(0, 254),
+        status: 'pending' as const,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+
+      try {
+        try {
+          await setDoc(doc(db, 'word_corrections', correctionId), payload);
+        } catch (err) {
+          handleFirestoreError(err, OperationType.CREATE, `word_corrections/${correctionId}`);
+        }
+
+        const nowIso = new Date().toISOString();
+        onSubmitted({
+          ...payload,
+          createdAtIso: nowIso,
+          updatedAtIso: nowIso,
+        });
+        onClose();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not submit sentence correction. Please try again.'
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (!entry) return;
+
     const cleanHeadword = suggestedHeadword.trim().slice(0, 120);
     const cleanMeaningEn = suggestedMeaningEn.trim().slice(0, 500);
     const cleanMeaningSa = suggestedMeaningSa.trim().slice(0, 500);
     const cleanExampleSa = suggestedExampleSa.trim().slice(0, 600);
-    const cleanReason = reason.trim().slice(0, 500);
 
     if (!cleanHeadword || !cleanMeaningEn) {
       setError('Headword and English meaning cannot be empty.');
-      return;
-    }
-    if (!cleanReason) {
-      setError('Please describe the correction or reference source.');
       return;
     }
 
@@ -63,15 +212,9 @@ export function WordCorrectionModal({
     setSubmitting(true);
     setError(null);
 
-    const correctionId = `CORR_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const submittedByName = (
-      user.displayName ||
-      user.email.split('@')[0] ||
-      'Contributor'
-    ).slice(0, 120);
-
     const payload = {
       correction_id: correctionId,
+      targetType: 'meaning' as const,
       word_id: entry.word_id.slice(0, 32),
       meaning_id: entry.id.slice(0, 128),
       entry_id: entry.entry_id.slice(0, 128),
@@ -102,9 +245,11 @@ export function WordCorrectionModal({
         handleFirestoreError(err, OperationType.CREATE, `word_corrections/${correctionId}`);
       }
 
+      const nowIso = new Date().toISOString();
       onSubmitted({
         ...payload,
-        createdAtIso: new Date().toISOString(),
+        createdAtIso: nowIso,
+        updatedAtIso: nowIso,
       });
       onClose();
     } catch (err) {
@@ -134,12 +279,21 @@ export function WordCorrectionModal({
                 id="correction-modal-title"
                 className="font-display text-lg font-semibold text-slate-900"
               >
-                Suggest Entry Correction
+                {isSentenceMcq ? 'Suggest Example Sentence Correction' : 'Suggest Word Entry Correction'}
               </h2>
             </div>
             <p className="text-xs text-slate-500">
-              <span className="font-sa font-semibold text-slate-700">{entry.headword}</span> ·{' '}
-              {entry.entry_id} · {entry.source_name} ({entry.source_ref})
+              {mcq ? (
+                <>
+                  <span className="font-sa font-semibold text-slate-700">{mcq.target_word}</span>{' '}
+                  ({mcq.word}) · {mcq.mcq_id} / {mcq.sentence_id} · {mcq.source_name} ({mcq.source_ref})
+                </>
+              ) : (
+                <>
+                  <span className="font-sa font-semibold text-slate-700">{entry?.headword}</span> ·{' '}
+                  {entry?.entry_id} · {entry?.source_name} ({entry?.source_ref})
+                </>
+              )}
             </p>
           </div>
           <button
@@ -155,8 +309,10 @@ export function WordCorrectionModal({
         {!isVerifiedAccount ? (
           <div className="space-y-4 py-2">
             <p className="text-sm leading-relaxed text-slate-600">
-              Please sign in with a verified Google account to suggest corrections to Sanskrit word
-              entries. All submitted corrections are sent to the Sandarbha admin team for review.
+              Please sign in with a verified Google account to suggest corrections to Sanskrit{' '}
+              {isSentenceMcq ? 'example sentences and clues' : 'word entries'}. All submitted
+              corrections are logged with your reviewer identity and sent to the Sandarbha admin team
+              for approval.
             </p>
             <div className="flex flex-wrap items-center justify-end gap-2">
               <button
@@ -177,6 +333,185 @@ export function WordCorrectionModal({
               </button>
             </div>
           </div>
+        ) : mcq ? (
+          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="corr-target-word"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Target Word in Sentence (Devanagari)
+                </label>
+                <input
+                  id="corr-target-word"
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={suggestedTargetWord}
+                  onChange={(e) => setSuggestedTargetWord(e.target.value)}
+                  className="font-sa min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                />
+              </div>
+
+              {!hideAnswerSpoilers && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="corr-sense-en"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Contextual Meaning (Correct Sense)
+                  </label>
+                  <input
+                    id="corr-sense-en"
+                    type="text"
+                    required
+                    maxLength={500}
+                    value={suggestedMeaningEn}
+                    onChange={(e) => setSuggestedMeaningEn(e.target.value)}
+                    className="min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="corr-sentence-sa"
+                className="block text-xs font-medium text-slate-700"
+              >
+                Sanskrit Example Sentence (Devanagari)
+              </label>
+              <textarea
+                id="corr-sentence-sa"
+                required
+                rows={2}
+                maxLength={600}
+                value={suggestedExampleSa}
+                onChange={(e) => setSuggestedExampleSa(e.target.value)}
+                className="font-sa w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="corr-translation-en"
+                className="block text-xs font-medium text-slate-700"
+              >
+                English Translation
+              </label>
+              <textarea
+                id="corr-translation-en"
+                required
+                rows={2}
+                maxLength={500}
+                value={suggestedTranslationEn}
+                onChange={(e) => setSuggestedTranslationEn(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+              />
+            </div>
+
+            {!hideAnswerSpoilers && (
+              <>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="corr-context-clue"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Context Clue Words (Sanskrit)
+                    </label>
+                    <input
+                      id="corr-context-clue"
+                      type="text"
+                      maxLength={500}
+                      value={suggestedContextClueSa}
+                      onChange={(e) => setSuggestedContextClueSa(e.target.value)}
+                      className="font-sa min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="corr-grammar-clue"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Grammatical Clue
+                    </label>
+                    <input
+                      id="corr-grammar-clue"
+                      type="text"
+                      maxLength={500}
+                      value={suggestedGrammaticalClue}
+                      onChange={(e) => setSuggestedGrammaticalClue(e.target.value)}
+                      className="min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="corr-why-correct"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Why This Meaning Fits (Explanation)
+                  </label>
+                  <textarea
+                    id="corr-why-correct"
+                    rows={2}
+                    maxLength={600}
+                    value={suggestedWhyCorrect}
+                    onChange={(e) => setSuggestedWhyCorrect(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                  />
+                </div>
+              </>
+            )}
+
+            <div className="space-y-1.5">
+              <label htmlFor="corr-reason" className="block text-xs font-medium text-slate-700">
+                Reason / Reference for Admin Review <span className="text-red-600">*</span>
+              </label>
+              <textarea
+                id="corr-reason"
+                required
+                rows={2}
+                maxLength={500}
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Explain the sandhi, spelling, translation, or contextual clue correction..."
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
+              />
+            </div>
+
+            {error && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-900">
+                {error}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4">
+              <span className="text-[11px] text-slate-500">
+                Submitting as {user?.email}. Admin approval required before publishing.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[42px] rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] disabled:opacity-50 cursor-pointer"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {submitting ? 'Submitting…' : 'Send to Admin'}
+                </button>
+              </div>
+            </div>
+          </form>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
