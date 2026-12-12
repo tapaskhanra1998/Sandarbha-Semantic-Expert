@@ -1,17 +1,13 @@
 import { useState } from 'react';
+import { Check, BookOpen, Compass, HelpCircle, Home, LineChart, LogIn, LogOut, Menu, X } from 'lucide-react';
 import {
-  BookOpen,
-  Compass,
-  HelpCircle,
-  Home,
-  LineChart,
-  LogIn,
-  LogOut,
-  Menu,
-  X,
-} from 'lucide-react';
-import type { CorpusLanguage, ScreenId } from '../types/app.js';
+  CORPUS_LANGUAGES,
+  getCorpusLanguageMeta,
+  type CorpusLanguage,
+  type ScreenId,
+} from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
+import { LanguageDropdown } from './LanguageDropdown.js';
 
 interface NavbarProps {
   activeScreen: ScreenId;
@@ -30,10 +26,7 @@ export function Navbar({
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, isAdmin, signingIn, signInWithGoogle, signOutUser } = useAuth();
-  const isBn = language === 'bn';
-  const targetLang: CorpusLanguage = isBn ? 'sa' : 'bn';
-  const targetHref = isBn ? '/' : '/bengali';
-  const targetSwitchLabel = isBn ? 'संस्कृतम् Edition' : 'বাংলা Edition';
+  const currentLang = getCorpusLanguageMeta(language);
 
   const navItems: { id: ScreenId; label: string }[] = [
     { id: 'explorer', label: 'Explore Words' },
@@ -72,11 +65,9 @@ export function Navbar({
             className="font-display text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0 hover:text-[#1E40AF] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] cursor-pointer min-h-[40px] inline-flex items-center"
           >
             Sandarbha{' '}
-            {isBn ? (
-              <span className="font-bn font-normal text-slate-500 ml-1">· সন্দর্ভ</span>
-            ) : (
-              <span className="font-sa font-normal text-slate-500 ml-1">· सन्दर्भः</span>
-            )}
+            <span className={`${currentLang.scriptClass} font-normal text-slate-500 ml-1`}>
+              · {currentLang.brandScript}
+            </span>
           </button>
 
           {/* Zone 2: 4-5 concise single-line navigation links (Dataset Admin visible ONLY to admin) */}
@@ -130,23 +121,18 @@ export function Navbar({
                 </button>
               );
             })}
-            <a
-              href={targetHref}
-              onClick={(e) => {
-                e.preventDefault();
-                setMobileOpen(false);
-                onSwitchLanguage(targetLang);
-              }}
-              className={`whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent text-slate-600 hover:text-[#1E40AF] hover:border-slate-300 transition-colors ${
-                isBn ? 'font-sa text-xs font-medium' : 'font-bn text-xs font-medium'
-              }`}
-            >
-              {targetSwitchLabel}
-            </a>
           </nav>
 
-          {/* Zone 3: Single Primary Account Action + Mobile Menu Trigger */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Zone 3: Language Dropdown + Account Action + Mobile Menu Trigger */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <LanguageDropdown
+              language={language}
+              onSwitchLanguage={(lang) => {
+                setMobileOpen(false);
+                onSwitchLanguage(lang);
+              }}
+              compactOnMobile
+            />
             {!user ? (
               <button
                 type="button"
@@ -219,20 +205,47 @@ export function Navbar({
                   )}
                 </button>
               ))}
-              <a
-                href={targetHref}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setMobileOpen(false);
-                  onSwitchLanguage(targetLang);
-                }}
-                className="min-h-[44px] rounded-lg px-3.5 py-2 text-left text-sm font-medium text-[#1E40AF] hover:bg-slate-50 flex items-center justify-between border border-slate-200 mt-1"
-              >
-                <span className={isBn ? 'font-sa' : 'font-bn'}>
-                  Switch to {targetSwitchLabel}
-                </span>
-                <span className="text-xs text-slate-500 font-mono-tabular">{targetHref}</span>
-              </a>
+              <div className="mt-2 border-t border-slate-200 pt-2.5">
+                <p className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Language Edition
+                </p>
+                <div className="space-y-1">
+                  {CORPUS_LANGUAGES.map((langOption) => {
+                    const isSelected = langOption.id === language;
+                    return (
+                      <a
+                        key={langOption.id}
+                        href={langOption.href}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setMobileOpen(false);
+                          if (langOption.id !== language) {
+                            onSwitchLanguage(langOption.id);
+                          }
+                        }}
+                        className={`min-h-[44px] rounded-lg px-3.5 py-2 text-left text-sm font-medium flex items-center justify-between border ${
+                          isSelected
+                            ? 'border-[#93C5FD] bg-[#EFF6FF] text-[#1E3A8A]'
+                            : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center justify-center rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold ${
+                              isSelected ? 'bg-[#1E40AF] text-white' : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {langOption.badgeText}
+                          </span>
+                          <span className={langOption.scriptClass}>{langOption.nativeName}</span>
+                          <span className="text-xs text-slate-500">({langOption.name})</span>
+                        </span>
+                        {isSelected && <Check className="h-4 w-4 text-[#1E40AF]" />}
+                      </a>
+                    );
+                  })}
+                </div>
+              </div>
 
               <div className="mt-2 border-t border-slate-200 pt-2.5 sm:hidden">
                 {!user ? (

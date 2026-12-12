@@ -12,10 +12,16 @@ import {
   Search,
 } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, MeaningRecord, WordRecord } from '../../shared/types.js';
-import type { CorpusLanguage, QuizSessionConfig, ScreenId } from '../types/app.js';
+import {
+  getCorpusLanguageMeta,
+  type CorpusLanguage,
+  type QuizSessionConfig,
+  type ScreenId,
+} from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { PronounceButton } from '../components/PronounceButton.js';
 import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
+import { LanguageDropdown } from '../components/LanguageDropdown.js';
 
 interface HomeScreenProps {
   language: CorpusLanguage;
@@ -132,41 +138,29 @@ export function HomeScreen({
         </div>
       )}
 
-      {/* Edition Switcher Link */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-2.5 text-xs text-slate-700 sm:px-5">
-        {isBn ? (
-          <>
-            <span>
-              <strong className="text-[#1E40AF]">Sandarbha বাংলা (সন্দর্ভ)</strong> — Context-aware Bengali polysemy explorer &amp; WordNet quiz
-            </span>
-            <a
-              href="/"
-              onClick={(e) => {
-                e.preventDefault();
-                onSwitchLanguage('sa');
-              }}
-              className="font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
-            >
-              Switch to Sanskrit Edition (<span className="font-sa">सन्दर्भः</span>) →
-            </a>
-          </>
-        ) : (
-          <>
-            <span>
-              <strong className="text-[#1E40AF]">New Edition:</strong> Explore Bengali polysemous words &amp; context clues powered by Bengali WordNet.
-            </span>
-            <a
-              href="/bengali"
-              onClick={(e) => {
-                e.preventDefault();
-                onSwitchLanguage('bn');
-              }}
-              className="font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
-            >
-              Open Bengali Edition (<span className="font-bn">বাংলা · সন্দর্ভ</span>) →
-            </a>
-          </>
-        )}
+      {/* Active Language Edition Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#93C5FD] bg-[#EFF6FF]/70 px-4 py-2.5 text-xs text-slate-700 sm:px-5">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 border border-[#BFDBFE] font-semibold text-[#1E40AF] shadow-2xs">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#1E40AF]" />
+            Active Edition
+          </span>
+          <span className="text-slate-700">
+            <strong className="text-slate-900">
+              {getCorpusLanguageMeta(language).name} (
+              <span className={getCorpusLanguageMeta(language).scriptClass}>
+                {getCorpusLanguageMeta(language).nativeName}
+              </span>
+              )
+            </strong>{' '}
+            — {getCorpusLanguageMeta(language).subtitle}
+          </span>
+        </div>
+        <LanguageDropdown
+          language={language}
+          onSwitchLanguage={onSwitchLanguage}
+          align="right"
+        />
       </div>
 
       {/* Hero Section */}
