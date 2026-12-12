@@ -1,3 +1,5 @@
+export type CorpusLanguage = 'sa' | 'bn';
+
 export type ScreenId =
   | 'home'
   | 'explorer'
@@ -12,3 +14,4 @@ export interface QuizSessionConfig {
   wordId?: string;
   startMcqId?: string;
 }
+

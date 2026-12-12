@@ -1,27 +1,55 @@
 import { useState, type FormEvent } from 'react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { CheckCircle2, Edit3, LogIn, X } from 'lucide-react';
-import type { HydratedMcq, MeaningRecord, WordCorrectionRecord } from '../../shared/types.js';
+import type {
+  CorrectionScope,
+  HydratedMcq,
+  MeaningRecord,
+  WordCorrectionRecord,
+} from '../../shared/types.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { db, handleFirestoreError, OperationType } from '../firebase.js';
+import type { CorpusLanguage } from '../types/app.js';
 
 interface WordCorrectionModalProps {
   entry?: MeaningRecord | null;
   mcq?: HydratedMcq | null;
+  language?: CorpusLanguage;
+  initialScope?: CorrectionScope;
   hideAnswerSpoilers?: boolean;
   onClose: () => void;
   onSubmitted: (record: WordCorrectionRecord) => void;
 }
 
+function formatReadableError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  try {
+    const parsed = JSON.parse(err.message) as { error?: string };
+    if (parsed && typeof parsed.error === 'string' && parsed.error) {
+      return parsed.error;
+    }
+  } catch {
+    // Plain error message
+  }
+  return err.message || fallback;
+}
+
 export function WordCorrectionModal({
   entry = null,
   mcq = null,
+  language = 'sa',
+  initialScope,
   hideAnswerSpoilers = false,
   onClose,
   onSubmitted,
 }: WordCorrectionModalProps) {
   const { user, signingIn, signInWithGoogle } = useAuth();
+  const isBn = language === 'bn';
+  const langLabel = isBn ? 'Bengali' : 'Sanskrit';
+  const scriptName = isBn ? 'Bengali Script' : 'Devanagari';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
   const isSentenceMcq = Boolean(mcq);
+  const effectiveScope: CorrectionScope = mcq ? 'sentence_mcq' : initialScope ?? 'meaning';
 
   // Meaning entry fields
   const [suggestedHeadword, setSuggestedHeadword] = useState(
@@ -101,7 +129,7 @@ export function WordCorrectionModal({
         : suggestedWhyCorrect.trim().slice(0, 600);
 
       if (!cleanTargetWord || !cleanSentenceSa || !cleanTranslationEn || !cleanCorrectMeaning) {
-        setError('Target word, Sanskrit sentence, and English translation cannot be empty.');
+        setError(`Target word, ${langLabel} sentence, and English translation cannot be empty.`);
         return;
       }
 
@@ -125,6 +153,7 @@ export function WordCorrectionModal({
       const payload = {
         correction_id: correctionId,
         targetType: 'sentence_mcq' as const,
+        correctionScope: 'sentence_mcq' as const,
         word_id: mcq.word_id.slice(0, 32),
         meaning_id: mcq.mcq_id.slice(0, 128),
         entry_id: `${mcq.mcq_id}/${mcq.sentence_id}`.slice(0, 128),
@@ -176,9 +205,7 @@ export function WordCorrectionModal({
         onClose();
       } catch (err) {
         setError(
-          err instanceof Error
-            ? err.message
-            : 'Could not submit sentence correction. Please try again.'
+          formatReadableError(err, 'Could not submit sentence correction. Please try again.')
         );
       } finally {
         setSubmitting(false);
@@ -215,6 +242,7 @@ export function WordCorrectionModal({
     const payload = {
       correction_id: correctionId,
       targetType: 'meaning' as const,
+      correctionScope: effectiveScope,
       word_id: entry.word_id.slice(0, 32),
       meaning_id: entry.id.slice(0, 128),
       entry_id: entry.entry_id.slice(0, 128),
@@ -253,15 +281,18 @@ export function WordCorrectionModal({
       });
       onClose();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Could not submit correction. Please try again.'
-      );
+      setError(formatReadableError(err, 'Could not submit correction. Please try again.'));
     } finally {
       setSubmitting(false);
     }
   };
+
+  const modalTitle =
+    isSentenceMcq || effectiveScope === 'example_sentence'
+      ? 'Suggest Example Sentence Correction'
+      : effectiveScope === 'headword'
+      ? 'Suggest Headword / Entry Correction'
+      : 'Suggest Word Entry Correction';
 
   return (
     <div
@@ -279,19 +310,23 @@ export function WordCorrectionModal({
                 id="correction-modal-title"
                 className="font-display text-lg font-semibold text-slate-900"
               >
-                {isSentenceMcq ? 'Suggest Example Sentence Correction' : 'Suggest Word Entry Correction'}
+                {modalTitle}
               </h2>
             </div>
             <p className="text-xs text-slate-500">
               {mcq ? (
                 <>
-                  <span className="font-sa font-semibold text-slate-700">{mcq.target_word}</span>{' '}
+                  <span className={`${scriptFont} font-semibold text-slate-700`}>
+                    {mcq.target_word}
+                  </span>{' '}
                   ({mcq.word}) · {mcq.mcq_id} / {mcq.sentence_id} · {mcq.source_name} ({mcq.source_ref})
                 </>
               ) : (
                 <>
-                  <span className="font-sa font-semibold text-slate-700">{entry?.headword}</span> ·{' '}
-                  {entry?.entry_id} · {entry?.source_name} ({entry?.source_ref})
+                  <span className={`${scriptFont} font-semibold text-slate-700`}>
+                    {entry?.headword}
+                  </span>{' '}
+                  · {entry?.entry_id} · {entry?.source_name} ({entry?.source_ref})
                 </>
               )}
             </p>
@@ -309,7 +344,7 @@ export function WordCorrectionModal({
         {!isVerifiedAccount ? (
           <div className="space-y-4 py-2">
             <p className="text-sm leading-relaxed text-slate-600">
-              Please sign in with a verified Google account to suggest corrections to Sanskrit{' '}
+              Please sign in with a verified Google account to suggest corrections to {langLabel}{' '}
               {isSentenceMcq ? 'example sentences and clues' : 'word entries'}. All submitted
               corrections are logged with your reviewer identity and sent to the Sandarbha admin team
               for approval.
@@ -341,7 +376,7 @@ export function WordCorrectionModal({
                   htmlFor="corr-target-word"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Target Word in Sentence (Devanagari)
+                  Target Word in Sentence ({scriptName})
                 </label>
                 <input
                   id="corr-target-word"
@@ -350,7 +385,7 @@ export function WordCorrectionModal({
                   maxLength={120}
                   value={suggestedTargetWord}
                   onChange={(e) => setSuggestedTargetWord(e.target.value)}
-                  className="font-sa min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                  className={`${scriptFont} min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                 />
               </div>
 
@@ -375,21 +410,25 @@ export function WordCorrectionModal({
               )}
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 rounded-lg border border-blue-200 bg-blue-50/30 p-3">
               <label
                 htmlFor="corr-sentence-sa"
-                className="block text-xs font-medium text-slate-700"
+                className="flex items-center justify-between text-xs font-medium text-[#1E40AF]"
               >
-                Sanskrit Example Sentence (Devanagari)
+                <span>
+                  {langLabel} Example Sentence ({scriptName})
+                </span>
+                <span className="text-[11px] font-semibold">Primary Sentence Field</span>
               </label>
               <textarea
                 id="corr-sentence-sa"
                 required
+                autoFocus
                 rows={2}
                 maxLength={600}
                 value={suggestedExampleSa}
                 onChange={(e) => setSuggestedExampleSa(e.target.value)}
-                className="font-sa w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                className={`${scriptFont} w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
               />
             </div>
 
@@ -419,7 +458,7 @@ export function WordCorrectionModal({
                       htmlFor="corr-context-clue"
                       className="block text-xs font-medium text-slate-700"
                     >
-                      Context Clue Words (Sanskrit)
+                      Context Clue Words ({langLabel})
                     </label>
                     <input
                       id="corr-context-clue"
@@ -427,7 +466,7 @@ export function WordCorrectionModal({
                       maxLength={500}
                       value={suggestedContextClueSa}
                       onChange={(e) => setSuggestedContextClueSa(e.target.value)}
-                      className="font-sa min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                      className={`${scriptFont} min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                     />
                   </div>
                   <div className="space-y-1.5">
@@ -478,7 +517,11 @@ export function WordCorrectionModal({
                 maxLength={500}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Explain the sandhi, spelling, translation, or contextual clue correction..."
+                placeholder={
+                  isBn
+                    ? 'Explain the spelling, translation, Bengali gloss, or contextual clue correction...'
+                    : 'Explain the sandhi, spelling, translation, or contextual clue correction...'
+                }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
               />
             </div>
@@ -515,21 +558,31 @@ export function WordCorrectionModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
+              <div
+                className={`space-y-1.5 ${
+                  effectiveScope === 'headword'
+                    ? 'rounded-lg border border-blue-200 bg-blue-50/30 p-2.5'
+                    : ''
+                }`}
+              >
                 <label
                   htmlFor="corr-headword"
-                  className="block text-xs font-medium text-slate-700"
+                  className="flex items-center justify-between text-xs font-medium text-slate-700"
                 >
-                  Headword (Devanagari)
+                  <span>Headword ({scriptName})</span>
+                  {effectiveScope === 'headword' && (
+                    <span className="text-[11px] font-semibold text-[#1E40AF]">Target</span>
+                  )}
                 </label>
                 <input
                   id="corr-headword"
                   type="text"
                   required
+                  autoFocus={effectiveScope === 'headword'}
                   maxLength={120}
                   value={suggestedHeadword}
                   onChange={(e) => setSuggestedHeadword(e.target.value)}
-                  className="font-sa min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                  className={`${scriptFont} min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                 />
               </div>
 
@@ -538,7 +591,7 @@ export function WordCorrectionModal({
                   htmlFor="corr-meaning-sa"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Sanskrit Gloss / Context (Optional)
+                  {langLabel} Gloss / Context (Optional)
                 </label>
                 <input
                   id="corr-meaning-sa"
@@ -546,7 +599,7 @@ export function WordCorrectionModal({
                   maxLength={500}
                   value={suggestedMeaningSa}
                   onChange={(e) => setSuggestedMeaningSa(e.target.value)}
-                  className="font-sa min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                  className={`${scriptFont} min-h-[42px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                 />
               </div>
             </div>
@@ -569,20 +622,35 @@ export function WordCorrectionModal({
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div
+              className={`space-y-1.5 ${
+                effectiveScope === 'example_sentence'
+                  ? 'rounded-lg border border-blue-200 bg-blue-50/30 p-3'
+                  : ''
+              }`}
+            >
               <label
                 htmlFor="corr-example-sa"
-                className="block text-xs font-medium text-slate-700"
+                className="flex items-center justify-between text-xs font-medium text-slate-700"
               >
-                Example Sanskrit Sentence / Verse (Optional)
+                <span>
+                  Example {langLabel} Sentence{isBn ? '' : ' / Verse'}
+                </span>
+                {effectiveScope === 'example_sentence' && (
+                  <span className="text-[11px] font-semibold text-[#1E40AF]">
+                    Primary Sentence Field
+                  </span>
+                )}
               </label>
               <textarea
                 id="corr-example-sa"
                 rows={2}
+                autoFocus={effectiveScope === 'example_sentence'}
                 maxLength={600}
                 value={suggestedExampleSa}
                 onChange={(e) => setSuggestedExampleSa(e.target.value)}
-                className="font-sa w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                placeholder={`Enter corrected or missing ${langLabel} example sentence...`}
+                className={`${scriptFont} w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none`}
               />
             </div>
 

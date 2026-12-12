@@ -5,6 +5,12 @@ import {
   resolveCanonicalWordId,
 } from './dedupe.js';
 import {
+  bengaliToLatin,
+  canonicalizeBengaliHeadword,
+  isBengaliText,
+  selectBestBengaliExampleSegment,
+} from './bengali.js';
+import {
   canonicalizeHeadword,
   describeAmarakoshaLinga,
   devanagariToIast,
@@ -103,6 +109,16 @@ const KNOWN_WORD_BY_ID: Record<string, string> = {
   W012: 'गुण',
   W013: 'फल',
   W014: 'पद',
+  BW001: 'অর্থ',
+  BW002: 'ভাগ',
+  BW003: 'ফল',
+  BW004: 'কাল',
+  BW005: 'পাত্র',
+  BW006: 'রস',
+  BW007: 'তারা',
+  BW008: 'খোলা',
+  BW009: 'কাঁটা',
+  BW010: 'নকল',
 };
 
 function normalizeVerificationStatus(raw: string): VerificationStatus {
@@ -117,6 +133,12 @@ export function normalizeSourceName(raw: string, url: string): SourceName {
   const lower = trimmed.toLowerCase();
   if (lower.includes('amarakosha') || url.includes('sanskritkosha.com')) {
     return 'Amarakosha';
+  }
+  if (lower.includes('bengali wordnet') || url.includes('langno=3')) {
+    return 'Bengali WordNet';
+  }
+  if (lower.includes('curated bengali')) {
+    return 'Curated Bengali';
   }
   if (lower.includes('wordnet') || url.includes('indowordnet')) {
     return 'Sanskrit WordNet';
@@ -320,7 +342,110 @@ export function validateAndParseCsvImport(
   const existingMcqs = existingDataset?.mcqs ?? [];
   const extraAllocated = new Map<string, WordRecord>();
 
-  // 1. Detect Sanskrit WordNet linked TSV format
+  // 1a. Detect Bengali WordNet linked TSV format
+  if (headers.includes('bengali_synset') && headers.includes('bengali_gloss')) {
+    const idx = (name: string) => headers.indexOf(name);
+    const colIwnId = idx('iwn_id') !== -1 ? idx('iwn_id') : idx('hindi_id');
+    const colEnId = idx('english_id');
+    const colEnSyn = idx('english_synset_words');
+    const colEnGloss = idx('english_gloss');
+    const colBnSyn = idx('bengali_synset');
+    const colBnGloss = idx('bengali_gloss');
+
+    const previewMeanings: MeaningRecord[] = [];
+    const seenKeys = new Set<string>();
+    let skippedRows = 0;
+    let duplicateRows = 0;
+
+    for (let r = 1; r < rows.length; r++) {
+      const cols = rows[r];
+      const get = (c: number) => (c >= 0 && c < cols.length ? cleanTripleQuotedCell(cols[c]) : '');
+
+      const bnSyn = get(colBnSyn);
+      const enSyn = get(colEnSyn);
+      if (!bnSyn || bnSyn === 'NA' || !enSyn) {
+        skippedRows++;
+        continue;
+      }
+
+      const iwnId = get(colIwnId);
+      const enId = get(colEnId);
+      const enGloss = get(colEnGloss);
+      const bnGlossRaw = get(colBnGloss);
+
+      let defBn = '';
+      let exBnRaw = '';
+      const pipeIdx = bnGlossRaw.indexOf('||');
+      if (pipeIdx !== -1) {
+        defBn = bnGlossRaw.slice(0, pipeIdx).replace(/[।.\s]+$/, '').trim();
+        exBnRaw = bnGlossRaw.slice(pipeIdx + 2).trim();
+      } else {
+        defBn = bnGlossRaw.replace(/[।.\s]+$/, '').trim();
+      }
+
+      const shortLabel = enSyn
+        .split(',')
+        .map((p) => p.replace(/_/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(', ');
+      const fullEn = enGloss ? `${shortLabel} — ${enGloss}` : shortLabel;
+
+      const lemmas = bnSyn
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x && !x.includes(' ') && /[\u0980-\u09FF]/.test(x));
+
+      for (const lemma of lemmas) {
+        const resolved = resolveCanonicalWordId('', lemma, existingWords, extraAllocated);
+        const senseSig = normalizeSenseSignature(shortLabel);
+        const dedupeKey = `${resolved.wordId}::bengali wordnet::${senseSig}`;
+        if (seenKeys.has(dedupeKey)) {
+          duplicateRows++;
+          continue;
+        }
+        seenKeys.add(dedupeKey);
+
+        const { example: exBn, targetTok } = exBnRaw
+          ? selectBestBengaliExampleSegment(exBnRaw, lemma, resolved.word)
+          : { example: '', targetTok: null };
+
+        const candidate: MeaningRecord = {
+          id: `${resolved.wordId}-BWN-${iwnId || enId || r + 1}`,
+          word_id: resolved.wordId,
+          word: resolved.word,
+          entry_id: `BWN-${iwnId || enId || r + 1}`,
+          source_name: 'Bengali WordNet',
+          source_ref: iwnId || enId || `row-${r + 1}`,
+          headword: lemma,
+          meaning_sa: defBn,
+          meaning_en: fullEn,
+          example_sa: targetTok ? exBn : '',
+          source_url: `https://www.cfilt.iitb.ac.in/indowordnet/wordnet?langno=3&query=${encodeURIComponent(lemma)}`,
+          verification_status: 'verified',
+        };
+
+        if (isDuplicateMeaningCandidate(candidate, existingMeanings)) {
+          duplicateRows++;
+          continue;
+        }
+        previewMeanings.push(candidate);
+      }
+    }
+
+    return {
+      sheetType: 'wordnet_linked',
+      totalRows: rows.length - 1,
+      validRows: previewMeanings.length,
+      skippedRows,
+      duplicateRows,
+      issues,
+      previewMeanings,
+      previewMcqs: [],
+    };
+  }
+
+  // 1b. Detect Sanskrit WordNet linked TSV format
   if (headers.includes('sanskrit_synset') && headers.includes('sanskrit_gloss')) {
     const idx = (name: string) => headers.indexOf(name);
     const colHindiId = idx('hindi_id');
@@ -504,7 +629,9 @@ export function validateAndParseCsvImport(
       }
 
       const candidateRawWord = rawWord || rawHeadword || lastWord || '';
-      const canonCandidate = canonicalizeHeadword(candidateRawWord);
+      const canonCandidate = isBengaliText(candidateRawWord)
+        ? canonicalizeBengaliHeadword(candidateRawWord)
+        : canonicalizeHeadword(candidateRawWord);
 
       let wordId = rawWordId || '';
       let word = candidateRawWord;
@@ -541,6 +668,10 @@ export function validateAndParseCsvImport(
       const entryPrefix =
         sourceName === 'Amarakosha'
           ? 'AM'
+          : sourceName === 'Bengali WordNet'
+          ? 'BWN'
+          : sourceName === 'Curated Bengali'
+          ? 'CB'
           : sourceName === 'Sanskrit WordNet'
           ? 'WN'
           : String(sourceName)
@@ -643,7 +774,7 @@ export function validateAndParseCsvImport(
           row: rowNum,
           severity: 'error',
           field: 'sentence_sa / options',
-          message: `Row ${rowNum} (${mcqId}) is missing the Sanskrit sentence or one of the four options.`,
+          message: `Row ${rowNum} (${mcqId}) is missing the sentence or one of the four options.`,
         });
         continue;
       }
@@ -670,7 +801,11 @@ export function validateAndParseCsvImport(
         mcq_id: mcqId,
         word_id: resolved.wordId,
         word: resolved.word,
-        transliteration: get(idx('transliteration')) || devanagariToIast(resolved.word),
+        transliteration:
+          get(idx('transliteration')) ||
+          (isBengaliText(resolved.word)
+            ? bengaliToLatin(resolved.word)
+            : devanagariToIast(resolved.word)),
         sentence_id: get(idx('sentence_id')) || `S-IMP-${rowNum}`,
         target_word: targetWord,
         sentence_sa: sentenceSa,

@@ -16,8 +16,16 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return res.status(authResult.status).json({ error: authResult.error });
   }
 
+  const rawLang =
+    typeof req.query.lang === 'string'
+      ? req.query.lang.trim()
+      : typeof req.body?.lang === 'string'
+      ? String(req.body.lang).trim()
+      : '';
+  const language: 'sa' | 'bn' = rawLang === 'bn' ? 'bn' : 'sa';
+
   if (req.method === 'POST') {
-    const manifest = syncProcessedAdminArchives();
+    const manifest = syncProcessedAdminArchives(undefined, language);
     return res.status(200).json(manifest);
   }
 
@@ -27,7 +35,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
 
   const rawFile = typeof req.query.file === 'string' ? req.query.file.trim() : '';
   if (!rawFile || rawFile === 'manifest') {
-    const manifest = syncProcessedAdminArchives();
+    const manifest = syncProcessedAdminArchives(undefined, language);
     return res.status(200).json(manifest);
   }
 
@@ -35,7 +43,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return res.status(400).json({ error: 'Unknown archive file key.' });
   }
 
-  const file = getAdminExportArchive(rawFile as ExportArchiveKey);
+  const file = getAdminExportArchive(rawFile as ExportArchiveKey, language);
   res.setHeader('Content-Type', file.mimeType);
   res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
   res.setHeader('Cache-Control', 'private, no-store');

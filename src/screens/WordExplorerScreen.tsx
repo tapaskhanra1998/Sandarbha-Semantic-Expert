@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { BookOpen, CheckCircle2, Clock, Edit3, ExternalLink, HelpCircle, Search } from 'lucide-react';
 import type {
+  CorrectionScope,
   HydratedMcq,
   MeaningRecord,
   SourceName,
   WordCorrectionRecord,
   WordRecord,
 } from '../../shared/types.js';
+import type { CorpusLanguage } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { db } from '../firebase.js';
 import { PronounceButton, VoiceSettingsControl } from '../components/PronounceButton.js';
@@ -15,6 +17,7 @@ import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
 import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 interface WordExplorerScreenProps {
+  language?: CorpusLanguage;
   words: WordRecord[];
   meanings: MeaningRecord[];
   verifiedMcqs: HydratedMcq[];
@@ -28,6 +31,7 @@ interface WordExplorerScreenProps {
 const PAGE_SIZE = 40;
 
 export function WordExplorerScreen({
+  language = 'sa',
   words,
   meanings,
   verifiedMcqs,
@@ -37,11 +41,17 @@ export function WordExplorerScreen({
   onLearnWord,
   onQuizWord,
 }: WordExplorerScreenProps) {
+  const isBn = language === 'bn';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
   const { user } = useAuth();
   const [search, setSearch] = useState(initialSearch);
   const [sourceFilter, setSourceFilter] = useState<'All' | SourceName>('All');
   const [visibleLimit, setVisibleLimit] = useState(PAGE_SIZE);
-  const [correctionEntry, setCorrectionEntry] = useState<MeaningRecord | null>(null);
+  const [correctionModal, setCorrectionModal] = useState<{
+    entry?: MeaningRecord;
+    mcq?: HydratedMcq;
+    scope: CorrectionScope;
+  } | null>(null);
   const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);
   const [myCorrections, setMyCorrections] = useState<WordCorrectionRecord[]>([]);
 
@@ -97,43 +107,52 @@ export function WordExplorerScreen({
   }, [myCorrections]);
 
   // Pre-index meanings & MCQs by word_id in O(M) so rendering never runs nested .filter()
-  const { meaningsByWord, wordCountsBySource, availableSources, mcqCountByWord } = useMemo(() => {
-    const mMap = new Map<string, MeaningRecord[]>();
-    const countsMap = new Map<string, { am: number; wn: number; other: number }>();
-    const sourcesSet = new Set<string>(['Amarakosha', 'Sanskrit WordNet']);
+  const { meaningsByWord, wordCountsBySource, availableSources, mcqCountByWord, mcqsByWord } =
+    useMemo(() => {
+      const mMap = new Map<string, MeaningRecord[]>();
+      const countsMap = new Map<string, { primary: number; wn: number; other: number }>();
+      const defaultSources = isBn
+        ? ['Curated Bengali', 'Bengali WordNet']
+        : ['Amarakosha', 'Sanskrit WordNet'];
+      const sourcesSet = new Set<string>(defaultSources);
 
-    for (const m of meanings) {
-      let arr = mMap.get(m.word_id);
-      if (!arr) {
-        arr = [];
-        mMap.set(m.word_id, arr);
+      for (const m of meanings) {
+        let arr = mMap.get(m.word_id);
+        if (!arr) {
+          arr = [];
+          mMap.set(m.word_id, arr);
+        }
+        arr.push(m);
+
+        let c = countsMap.get(m.word_id);
+        if (!c) {
+          c = { primary: 0, wn: 0, other: 0 };
+          countsMap.set(m.word_id, c);
+        }
+        if (m.source_name === (isBn ? 'Curated Bengali' : 'Amarakosha')) c.primary += 1;
+        else if (m.source_name === (isBn ? 'Bengali WordNet' : 'Sanskrit WordNet')) c.wn += 1;
+        else c.other += 1;
+
+        if (m.source_name) sourcesSet.add(String(m.source_name));
       }
-      arr.push(m);
 
-      let c = countsMap.get(m.word_id);
-      if (!c) {
-        c = { am: 0, wn: 0, other: 0 };
-        countsMap.set(m.word_id, c);
+      const qCountMap = new Map<string, number>();
+      const qListMap = new Map<string, HydratedMcq[]>();
+      for (const q of verifiedMcqs) {
+        qCountMap.set(q.word_id, (qCountMap.get(q.word_id) ?? 0) + 1);
+        const list = qListMap.get(q.word_id);
+        if (list) list.push(q);
+        else qListMap.set(q.word_id, [q]);
       }
-      if (m.source_name === 'Amarakosha') c.am += 1;
-      else if (m.source_name === 'Sanskrit WordNet') c.wn += 1;
-      else c.other += 1;
 
-      if (m.source_name) sourcesSet.add(String(m.source_name));
-    }
-
-    const qCountMap = new Map<string, number>();
-    for (const q of verifiedMcqs) {
-      qCountMap.set(q.word_id, (qCountMap.get(q.word_id) ?? 0) + 1);
-    }
-
-    return {
-      meaningsByWord: mMap,
-      wordCountsBySource: countsMap,
-      availableSources: Array.from(sourcesSet),
-      mcqCountByWord: qCountMap,
-    };
-  }, [meanings, verifiedMcqs]);
+      return {
+        meaningsByWord: mMap,
+        wordCountsBySource: countsMap,
+        availableSources: Array.from(sourcesSet),
+        mcqCountByWord: qCountMap,
+        mcqsByWord: qListMap,
+      };
+    }, [meanings, verifiedMcqs, isBn]);
 
   const filteredWords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -192,6 +211,10 @@ export function WordExplorerScreen({
   }, [activeWord, meaningsByWord, sourceFilter, search]);
 
   const activeMcqCount = activeWord ? mcqCountByWord.get(activeWord.word_id) ?? 0 : 0;
+  const activeWordMcqs = useMemo(
+    () => (activeWord ? mcqsByWord.get(activeWord.word_id) ?? [] : []),
+    [activeWord, mcqsByWord]
+  );
 
   return (
     <div className="space-y-6">
@@ -201,10 +224,12 @@ export function WordExplorerScreen({
             Lexical Reference · {words.length.toLocaleString()} Polysemous Headwords
           </p>
           <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
-            Sanskrit Word Explorer
+            {isBn ? 'Bengali Word Explorer' : 'Sanskrit Word Explorer'}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Inspect verified polysemous senses from Amarakosha, Sanskrit WordNet, and imported koshas.
+            {isBn
+              ? 'Inspect verified polysemous senses from Bengali WordNet, Curated Bengali lexicon, and imported glossaries.'
+              : 'Inspect verified polysemous senses from Amarakosha, Sanskrit WordNet, and imported koshas.'}
           </p>
         </div>
 
@@ -215,8 +240,12 @@ export function WordExplorerScreen({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by Devanagari, IAST, gloss, or synset..."
-            aria-label="Filter Sanskrit words"
+            placeholder={
+              isBn
+                ? 'Filter by Bengali script, transliteration, gloss, or synset...'
+                : 'Filter by Devanagari, IAST, gloss, or synset...'
+            }
+            aria-label={isBn ? 'Filter Bengali words' : 'Filter Sanskrit words'}
             className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
           />
         </div>
@@ -225,7 +254,9 @@ export function WordExplorerScreen({
       {/* Mobile Horizontal Word Strip */}
       <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-1">
         {visibleWords.length === 0 ? (
-          <p className="text-xs text-slate-500">No matching Sanskrit words found.</p>
+          <p className="text-xs text-slate-500">
+            No matching {isBn ? 'Bengali' : 'Sanskrit'} words found.
+          </p>
         ) : (
           <>
             {visibleWords.map((w) => {
@@ -241,7 +272,7 @@ export function WordExplorerScreen({
                       : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                   }`}
                 >
-                  <span className="font-sa">{w.word}</span>{' '}
+                  <span className={scriptFont}>{w.word}</span>{' '}
                   <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
                 </button>
               );
@@ -265,17 +296,17 @@ export function WordExplorerScreen({
           <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600 flex items-center justify-between">
               <span>Headwords ({filteredWords.length.toLocaleString()})</span>
-              <span>Amarakosha · WordNet</span>
+              <span>{isBn ? 'Curated · WordNet' : 'Amarakosha · WordNet'}</span>
             </div>
             {visibleWords.length === 0 ? (
               <div className="p-6 text-center text-sm text-slate-500">
-                No matching Sanskrit words found for &ldquo;{search}&rdquo;.
+                No matching {isBn ? 'Bengali' : 'Sanskrit'} words found for &ldquo;{search}&rdquo;.
               </div>
             ) : (
               <div className="divide-y divide-slate-100 max-h-[560px] overflow-y-auto">
                 {visibleWords.map((w) => {
                   const isSelected = activeWord?.word_id === w.word_id;
-                  const c = wordCountsBySource.get(w.word_id) ?? { am: 0, wn: 0, other: 0 };
+                  const c = wordCountsBySource.get(w.word_id) ?? { primary: 0, wn: 0, other: 0 };
                   return (
                     <button
                       key={w.word_id}
@@ -289,14 +320,14 @@ export function WordExplorerScreen({
                     >
                       <div className="flex items-baseline justify-between">
                         <div className="flex items-baseline gap-2">
-                          <span className="font-sa text-lg font-semibold">{w.word}</span>
+                          <span className={`${scriptFont} text-lg font-semibold`}>{w.word}</span>
                           <span className="text-xs text-slate-500">{w.transliteration}</span>
                         </div>
                         <span className="font-mono-tabular text-xs text-slate-400">{w.word_id}</span>
                       </div>
                       <p className="mt-1 font-mono-tabular text-xs text-slate-500">
-                        Amarakosha: {c.am} · WordNet: {c.wn}
-                        {c.other > 0 ? ` · Kosha: ${c.other}` : ''}
+                        {isBn ? 'Curated' : 'Amarakosha'}: {c.primary} · WordNet: {c.wn}
+                        {c.other > 0 ? ` · Custom: ${c.other}` : ''}
                       </p>
                     </button>
                   );
@@ -326,7 +357,7 @@ export function WordExplorerScreen({
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-3">
-                      <h2 className="font-sa text-3xl font-semibold text-slate-900">
+                      <h2 className={`${scriptFont} text-3xl font-semibold text-slate-900`}>
                         {activeWord.word}
                       </h2>
                       <span className="text-sm font-medium text-slate-500">
@@ -336,10 +367,11 @@ export function WordExplorerScreen({
                         {activeWord.word_id}
                       </span>
                       <PronounceButton
-                        speechKey={`explorer-word-${activeWord.word_id}`}
+                        speechKey={`explorer-word-${language}-${activeWord.word_id}`}
+                        language={language}
                         text={activeWord.word}
                         transliteration={activeWord.transliteration}
-                        label="Listen (Indic)"
+                        label={isBn ? 'Listen (Bengali)' : 'Listen (Indic)'}
                         size="md"
                         variant="primary"
                       />
@@ -351,6 +383,18 @@ export function WordExplorerScreen({
                   </div>
 
                   <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 shrink-0">
+                    {activeMeanings.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCorrectionModal({ entry: activeMeanings[0], scope: 'headword' })
+                        }
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Correct Headword
+                      </button>
+                    )}
                     {activeMcqCount > 0 && (
                       <button
                         type="button"
@@ -391,7 +435,7 @@ export function WordExplorerScreen({
                     ))}
                   </div>
                   <div className="flex flex-wrap items-center gap-3">
-                    <VoiceSettingsControl />
+                    <VoiceSettingsControl language={language} />
                     <span className="font-mono-tabular text-xs text-slate-500">
                       Showing {activeMeanings.length} entries
                     </span>
@@ -434,8 +478,11 @@ export function WordExplorerScreen({
                             <span className="font-mono-tabular">
                               {entry.source_name === 'Amarakosha'
                                 ? 'Verse'
-                                : entry.source_name === 'Sanskrit WordNet'
+                                : entry.source_name === 'Sanskrit WordNet' ||
+                                  entry.source_name === 'Bengali WordNet'
                                 ? 'Synset'
+                                : entry.source_name === 'Curated Bengali'
+                                ? 'Core'
                                 : 'Ref'}{' '}
                               {entry.source_ref}
                             </span>
@@ -468,22 +515,23 @@ export function WordExplorerScreen({
                             )}
                             <button
                               type="button"
-                              onClick={() => setCorrectionEntry(entry)}
+                              onClick={() => setCorrectionModal({ entry, scope: 'meaning' })}
                               className="inline-flex min-h-[36px] sm:min-h-[30px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
                             >
                               <Edit3 className="h-3 w-3" />
-                              Correction
+                              Correct Entry
                             </button>
                           </div>
                         </div>
 
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-baseline">
                           <div className="sm:col-span-3 flex items-center gap-2">
-                            <span className="font-sa text-lg font-semibold text-slate-900">
+                            <span className={`${scriptFont} text-lg font-semibold text-slate-900`}>
                               {entry.headword}
                             </span>
                             <PronounceButton
-                              speechKey={`explorer-head-${entry.entry_id}`}
+                              speechKey={`explorer-head-${language}-${entry.entry_id}`}
+                              language={language}
                               text={entry.headword}
                               size="sm"
                               variant="subtle"
@@ -492,22 +540,48 @@ export function WordExplorerScreen({
                           <div className="sm:col-span-9 space-y-1">
                             <p className="text-sm font-medium text-slate-900">{entry.meaning_en}</p>
                             {entry.meaning_sa && (
-                              <p className="font-sa text-sm text-slate-600">{entry.meaning_sa}</p>
+                              <p className={`${scriptFont} text-sm text-slate-600`}>
+                                {entry.meaning_sa}
+                              </p>
                             )}
-                            {entry.example_sa && (
+                            {entry.example_sa ? (
                               <div className="flex flex-wrap items-center gap-2 pt-1">
-                                <p className="font-sa text-sm text-slate-700">
+                                <p className={`${scriptFont} text-sm text-slate-700`}>
                                   <span className="font-sans text-xs font-medium text-slate-500 mr-2">
                                     Example:
                                   </span>
                                   {entry.example_sa}
                                 </p>
                                 <PronounceButton
-                                  speechKey={`explorer-ex-${entry.entry_id}`}
+                                  speechKey={`explorer-ex-${language}-${entry.entry_id}`}
+                                  language={language}
                                   text={entry.example_sa}
                                   size="sm"
                                   variant="subtle"
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCorrectionModal({ entry, scope: 'example_sentence' })
+                                  }
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:border-[#1E40AF]/40 hover:bg-white hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  Correct Sentence
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="pt-1">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCorrectionModal({ entry, scope: 'example_sentence' })
+                                  }
+                                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                                >
+                                  <Edit3 className="h-3 w-3" />
+                                  Add / Suggest Example Sentence
+                                </button>
                               </div>
                             )}
                             {userCorrection && (
@@ -530,8 +604,12 @@ export function WordExplorerScreen({
                                     ? 'Edited & accepted by admin'
                                     : 'Accepted by admin'}
                                 </span>
-                                {userCorrection.reviewedByEmail &&
-                                  ` (${userCorrection.reviewedByEmail})`}
+                                {(userCorrection.reviewedByName || userCorrection.reviewedByEmail) &&
+                                  ` (${
+                                    userCorrection.reviewedByName && userCorrection.reviewedByEmail
+                                      ? `${userCorrection.reviewedByName} · ${userCorrection.reviewedByEmail}`
+                                      : userCorrection.reviewedByName || userCorrection.reviewedByEmail
+                                  })`}
                                 {userCorrection.adminComment && ` — ${userCorrection.adminComment}`}
                               </p>
                             )}
@@ -542,20 +620,126 @@ export function WordExplorerScreen({
                   })
                 )}
               </div>
+
+              {/* Example Sentences in Context for this Headword */}
+              {activeWordMcqs.length > 0 && (
+                <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-5 py-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Example Sentences in Context ({activeWordMcqs.length})
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Inspect contextual sentences for{' '}
+                        <span className={`${scriptFont} font-medium text-slate-700`}>
+                          {activeWord.word}
+                        </span>{' '}
+                        or suggest a sentence correction for admin review.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="divide-y divide-slate-200">
+                    {activeWordMcqs.map((q) => {
+                      const sentenceCorr = myCorrectionByMeaningId.get(q.mcq_id);
+                      return (
+                        <div key={q.mcq_id} className="p-5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono-tabular font-medium text-slate-700">
+                                {q.sentence_id} · {q.mcq_id}
+                              </span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {q.source_name} ({q.source_ref})
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <PronounceButton
+                                speechKey={`explorer-mcq-sent-${language}-${q.mcq_id}`}
+                                language={language}
+                                text={q.sentence_sa}
+                                label="Listen Sentence"
+                                size="sm"
+                                variant="subtle"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCorrectionModal({ mcq: q, scope: 'sentence_mcq' })
+                                }
+                                className="inline-flex min-h-[34px] sm:min-h-[30px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
+                              >
+                                <Edit3 className="h-3 w-3" />
+                                Correct Sentence
+                              </button>
+                            </div>
+                          </div>
+                          <p className={`${scriptFont} text-base font-medium text-slate-900`}>
+                            {q.sentence_sa}
+                          </p>
+                          <p className="text-sm text-slate-600">{q.translation_en}</p>
+                          <p className="text-xs text-slate-500">
+                            Contextual sense:{' '}
+                            <span className="font-medium text-slate-800">
+                              {q.options[q.correct_index]}
+                            </span>
+                          </p>
+                          {sentenceCorr && (
+                            <p className="pt-1 text-xs text-slate-600">
+                              Your sentence correction:{' '}
+                              <span
+                                className={`font-semibold ${
+                                  sentenceCorr.status === 'pending'
+                                    ? 'text-amber-700'
+                                    : sentenceCorr.status === 'rejected'
+                                    ? 'text-red-700'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {sentenceCorr.status === 'pending'
+                                  ? 'Pending admin review'
+                                  : sentenceCorr.status === 'rejected'
+                                  ? 'Rejected by admin'
+                                  : sentenceCorr.status === 'edited_accepted'
+                                  ? 'Edited & accepted by admin'
+                                  : 'Accepted by admin'}
+                              </span>
+                              {(sentenceCorr.reviewedByName || sentenceCorr.reviewedByEmail) &&
+                                ` (${
+                                  sentenceCorr.reviewedByName && sentenceCorr.reviewedByEmail
+                                    ? `${sentenceCorr.reviewedByName} · ${sentenceCorr.reviewedByEmail}`
+                                    : sentenceCorr.reviewedByName || sentenceCorr.reviewedByEmail
+                                })`}
+                              {sentenceCorr.adminComment && ` — ${sentenceCorr.adminComment}`}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </section>
       </div>
 
-      {correctionEntry && (
+      {correctionModal && (
         <WordCorrectionModal
-          key={correctionEntry.id}
-          entry={correctionEntry}
-          onClose={() => setCorrectionEntry(null)}
+          key={
+            correctionModal.mcq
+              ? `${correctionModal.mcq.mcq_id}-${correctionModal.scope}`
+              : `${correctionModal.entry?.id}-${correctionModal.scope}`
+          }
+          entry={correctionModal.entry ?? null}
+          mcq={correctionModal.mcq ?? null}
+          language={language}
+          initialScope={correctionModal.scope}
+          onClose={() => setCorrectionModal(null)}
           onSubmitted={(record) => {
             setMyCorrections((prev) => [record, ...prev]);
             setCorrectionBanner(
-              `Correction submitted for "${record.originalHeadword}". The admin has been notified for review.`
+              `Correction submitted for "${record.originalHeadword}" (${record.entry_id}). The admin has been notified for review.`
             );
           }}
         />

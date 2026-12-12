@@ -272,6 +272,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'correction_id',
           'targetType',
+          'correctionScope',
           'word_id',
           'meaning_id',
           'entry_id',
@@ -312,6 +313,7 @@ service cloud.firestore {
         && data.correction_id.size() <= 64
         && data.correction_id.matches('^[a-zA-Z0-9_\\-]+$')
         && (!('targetType' in data) || data.targetType in ['meaning', 'sentence_mcq'])
+        && (!('correctionScope' in data) || data.correctionScope in ['headword', 'meaning', 'example_sentence', 'sentence_mcq'])
         && data.word_id is string
         && data.word_id.size() >= 1
         && data.word_id.size() <= 32
@@ -385,6 +387,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'correction_id',
           'targetType',
+          'correctionScope',
           'word_id',
           'meaning_id',
           'entry_id',
@@ -418,6 +421,7 @@ service cloud.firestore {
           'status',
           'adminComment',
           'reviewedByUid',
+          'reviewedByName',
           'reviewedByEmail',
           'createdAt',
           'updatedAt'
@@ -435,6 +439,7 @@ service cloud.firestore {
           'status',
           'adminComment',
           'reviewedByUid',
+          'reviewedByName',
           'reviewedByEmail',
           'updatedAt'
         ])
@@ -445,6 +450,7 @@ service cloud.firestore {
         && data.submittedByUid == existingData.submittedByUid
         && data.submittedByEmail == existingData.submittedByEmail
         && data.createdAt == existingData.createdAt
+        && (!('correctionScope' in data) || data.correctionScope in ['headword', 'meaning', 'example_sentence', 'sentence_mcq'])
         && data.suggestedHeadword is string && data.suggestedHeadword.size() >= 1 && data.suggestedHeadword.size() <= 120
         && data.suggestedMeaningEn is string && data.suggestedMeaningEn.size() >= 1 && data.suggestedMeaningEn.size() <= 500
         && data.suggestedMeaningSa is string && data.suggestedMeaningSa.size() <= 500
@@ -457,6 +463,7 @@ service cloud.firestore {
         && data.status in ['pending', 'accepted', 'edited_accepted', 'rejected']
         && (!('adminComment' in data) || (data.adminComment is string && data.adminComment.size() <= 500))
         && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid == request.auth.uid && isValidId(data.reviewedByUid)))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() >= 1 && data.reviewedByName.size() <= 120))
         && (!('reviewedByEmail' in data) || (data.reviewedByEmail is string && data.reviewedByEmail == request.auth.token.email && data.reviewedByEmail.size() >= 3 && data.reviewedByEmail.size() <= 254))
         && data.updatedAt == request.time;
     }
@@ -516,8 +523,8 @@ service cloud.firestore {
     }
 
     match /editorial_overrides/{overrideId} {
-      allow get: if isValidId(overrideId) && (existing().status == 'verified' || isAdmin());
-      allow list: if existing().status == 'verified' || isAdmin();
+      allow get: if isValidId(overrideId) && (isAdmin() || existing().status == 'verified');
+      allow list: if isAdmin() || existing().status == 'verified';
       allow create, update: if isAdmin()
         && isValidId(overrideId)
         && isValidEditorialOverride(incoming(), overrideId);
@@ -534,11 +541,10 @@ service cloud.firestore {
     }
 
     match /word_corrections/{correctionId} {
-      allow get: if isVerifiedUser()
-        && isValidId(correctionId)
-        && (existing().submittedByUid == request.auth.uid || isAdmin());
-      allow list: if isVerifiedUser()
-        && (existing().submittedByUid == request.auth.uid || isAdmin());
+      allow get: if isValidId(correctionId)
+        && (isAdmin() || (isVerifiedUser() && existing().submittedByUid == request.auth.uid));
+      allow list: if isAdmin()
+        || (isVerifiedUser() && existing().submittedByUid == request.auth.uid);
       allow create: if isVerifiedUser()
         && isValidId(correctionId)
         && isValidWordCorrectionCreate(incoming(), correctionId);

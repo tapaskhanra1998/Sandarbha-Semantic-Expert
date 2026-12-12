@@ -11,6 +11,7 @@ import {
   Search,
 } from 'lucide-react';
 import type { HydratedMcq, WordCorrectionRecord, WordRecord } from '../../shared/types.js';
+import type { CorpusLanguage } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { db } from '../firebase.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
@@ -19,6 +20,7 @@ import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
 import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 interface LearnByContextScreenProps {
+  language?: CorpusLanguage;
   words: WordRecord[];
   verifiedMcqs: HydratedMcq[];
   selectedWordId: string;
@@ -28,6 +30,7 @@ interface LearnByContextScreenProps {
 }
 
 export function LearnByContextScreen({
+  language = 'sa',
   words,
   verifiedMcqs,
   selectedWordId,
@@ -35,6 +38,8 @@ export function LearnByContextScreen({
   onPracticeWordQuiz,
   onExploreWord,
 }: LearnByContextScreenProps) {
+  const isBn = language === 'bn';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
   const { user } = useAuth();
   const [clueVisible, setClueVisible] = useState(true);
   const [wordSearch, setWordSearch] = useState('');
@@ -149,7 +154,8 @@ export function LearnByContextScreen({
             Learn by Context
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Examine how surrounding words, case endings, and domain cues resolve polysemy in Sanskrit.
+            Examine how surrounding words, inflections, and domain cues resolve polysemy in{' '}
+            {isBn ? 'Bengali' : 'Sanskrit'}.
           </p>
         </div>
 
@@ -181,7 +187,7 @@ export function LearnByContextScreen({
             type="text"
             value={wordSearch}
             onChange={(e) => setWordSearch(e.target.value)}
-            placeholder="Find word (पत्र, bala...)"
+            placeholder={isBn ? 'Find word (অর্থ, পাত্র...)' : 'Find word (पत्र, bala...)'}
             aria-label="Search words with context examples"
             className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
           />
@@ -200,7 +206,7 @@ export function LearnByContextScreen({
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <span className="font-sa">{w.word}</span>{' '}
+                <span className={scriptFont}>{w.word}</span>{' '}
                 <span className="text-xs font-normal text-slate-500">{w.transliteration}</span>
               </button>
             );
@@ -228,7 +234,7 @@ export function LearnByContextScreen({
                   className="inline-flex min-h-[34px] sm:min-h-[28px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
                 >
                   <Edit3 className="h-3 w-3" />
-                  Correction
+                  Correct Sentence
                 </button>
               </div>
             </div>
@@ -250,14 +256,15 @@ export function LearnByContextScreen({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium text-slate-500">
                   Highlighted Target Word:{' '}
-                  <span className="font-sa font-semibold text-[#1E40AF]">
+                  <span className={`${scriptFont} font-semibold text-[#1E40AF]`}>
                     {activeItem.target_word}
                   </span>{' '}
-                  (from <span className="font-sa">{activeItem.word}</span>)
+                  (from <span className={scriptFont}>{activeItem.word}</span>)
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <PronounceButton
-                    speechKey={`learn-word-${activeItem.mcq_id}`}
+                    speechKey={`learn-word-${language}-${activeItem.mcq_id}`}
+                    language={language}
                     text={activeItem.target_word || activeItem.word}
                     transliteration={activeWord?.transliteration}
                     label="Listen Word"
@@ -265,19 +272,21 @@ export function LearnByContextScreen({
                     variant="primary"
                   />
                   <PronounceButton
-                    speechKey={`learn-sent-${activeItem.mcq_id}`}
+                    speechKey={`learn-sent-${language}-${activeItem.mcq_id}`}
+                    language={language}
                     text={activeItem.sentence_sa}
                     label="Listen Sentence"
                     size="sm"
                     variant="subtle"
                   />
-                  <VoiceSettingsControl compact />
+                  <VoiceSettingsControl language={language} compact />
                 </div>
               </div>
               <p className="text-xl leading-relaxed text-slate-900 sm:text-[26px]">
                 <SentenceHighlight
                   sentence={activeItem.sentence_sa}
                   target={activeItem.target_word}
+                  language={language}
                 />
               </p>
               <p className="text-sm sm:text-base text-slate-600">{activeItem.translation_en}</p>
@@ -311,7 +320,12 @@ export function LearnByContextScreen({
                         ? 'Edited & accepted by admin'
                         : 'Accepted by admin'}
                     </span>
-                    {uc.reviewedByEmail && ` (${uc.reviewedByEmail})`}
+                    {(uc.reviewedByName || uc.reviewedByEmail) &&
+                      ` (${
+                        uc.reviewedByName && uc.reviewedByEmail
+                          ? `${uc.reviewedByName} · ${uc.reviewedByEmail}`
+                          : uc.reviewedByName || uc.reviewedByEmail
+                      })`}
                     {uc.adminComment && ` — ${uc.adminComment}`}
                   </p>
                 );
@@ -363,14 +377,15 @@ export function LearnByContextScreen({
 
           {!clueVisible ? (
             <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
-              Clues are hidden so you can deduce the meaning from the Sanskrit sentence first. Click
-              &ldquo;Reveal Clues&rdquo; to inspect the linguistic reasoning.
+              Clues are hidden so you can deduce the meaning from the{' '}
+              {isBn ? 'Bengali' : 'Sanskrit'} sentence first. Click &ldquo;Reveal Clues&rdquo; to
+              inspect the linguistic reasoning.
             </div>
           ) : (
             <div className="space-y-4">
               <div className="space-y-1">
                 <p className="text-xs font-medium text-slate-500">Key Collocation Clues</p>
-                <p className="font-sa text-base font-medium text-slate-900">
+                <p className={`${scriptFont} text-base font-medium text-slate-900`}>
                   {activeItem.explanation.context_clue_sa}
                 </p>
                 <p className="text-sm text-slate-600">{activeItem.explanation.context_clue_en}</p>
@@ -413,8 +428,10 @@ export function LearnByContextScreen({
 
       {correctionMcq && (
         <WordCorrectionModal
-          key={correctionMcq.mcq_id}
+          key={`${language}-${correctionMcq.mcq_id}`}
           mcq={correctionMcq}
+          language={language}
+          initialScope="sentence_mcq"
           onClose={() => setCorrectionMcq(null)}
           onSubmitted={(record) => {
             setMyCorrections((prev) => [record, ...prev]);

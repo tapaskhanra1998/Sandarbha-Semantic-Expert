@@ -10,6 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { HydratedMcq, WordCorrectionRecord } from '../../shared/types.js';
+import type { CorpusLanguage } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { db } from '../firebase.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
@@ -18,6 +19,7 @@ import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
 import { parseWordCorrectionDoc } from '../utils/corrections.js';
 
 interface AnswerExplanationScreenProps {
+  language?: CorpusLanguage;
   mcq: HydratedMcq | null;
   selectedIndex: number | null;
   hasNextQuestion: boolean;
@@ -28,6 +30,7 @@ interface AnswerExplanationScreenProps {
 }
 
 export function AnswerExplanationScreen({
+  language = 'sa',
   mcq,
   selectedIndex,
   hasNextQuestion,
@@ -36,6 +39,8 @@ export function AnswerExplanationScreen({
   onExploreWord,
   onViewProgress,
 }: AnswerExplanationScreenProps) {
+  const isBn = language === 'bn';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
   const { user } = useAuth();
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);
@@ -164,7 +169,12 @@ export function AnswerExplanationScreen({
               ? 'Edited & accepted by admin'
               : 'Accepted by admin'}
           </span>
-          {myCorrection.reviewedByEmail && ` (${myCorrection.reviewedByEmail})`}
+          {(myCorrection.reviewedByName || myCorrection.reviewedByEmail) &&
+            ` (${
+              myCorrection.reviewedByName && myCorrection.reviewedByEmail
+                ? `${myCorrection.reviewedByName} · ${myCorrection.reviewedByEmail}`
+                : myCorrection.reviewedByName || myCorrection.reviewedByEmail
+            })`}
           {myCorrection.adminComment && ` — ${myCorrection.adminComment}`}
         </div>
       )}
@@ -205,11 +215,16 @@ export function AnswerExplanationScreen({
         <div className="space-y-3 border-b border-slate-200 pb-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <p className="text-xl leading-relaxed text-slate-900 sm:text-2xl flex-1">
-              <SentenceHighlight sentence={mcq.sentence_sa} target={mcq.target_word} />
+              <SentenceHighlight
+                sentence={mcq.sentence_sa}
+                target={mcq.target_word}
+                language={language}
+              />
             </p>
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               <PronounceButton
-                speechKey={`exp-word-${mcq.mcq_id}`}
+                speechKey={`exp-word-${language}-${mcq.mcq_id}`}
+                language={language}
                 text={mcq.target_word || mcq.word}
                 transliteration={mcq.transliteration}
                 label="Pronounce Word"
@@ -217,7 +232,8 @@ export function AnswerExplanationScreen({
                 variant="primary"
               />
               <PronounceButton
-                speechKey={`exp-sent-${mcq.mcq_id}`}
+                speechKey={`exp-sent-${language}-${mcq.mcq_id}`}
+                language={language}
                 text={mcq.sentence_sa}
                 label="Listen Sentence"
                 size="sm"
@@ -231,7 +247,7 @@ export function AnswerExplanationScreen({
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-4 space-y-1">
             <p className="text-xs font-medium text-slate-500">Contextual Clues</p>
-            <p className="font-sa text-base font-medium text-slate-900">
+            <p className={`${scriptFont} text-base font-medium text-slate-900`}>
               {mcq.explanation.context_clue_sa}
             </p>
             <p className="text-xs leading-relaxed text-slate-600">
@@ -343,8 +359,10 @@ export function AnswerExplanationScreen({
 
       {correctionOpen && (
         <WordCorrectionModal
-          key={mcq.mcq_id}
+          key={`${language}-${mcq.mcq_id}`}
           mcq={mcq}
+          language={language}
+          initialScope="sentence_mcq"
           onClose={() => setCorrectionOpen(false)}
           onSubmitted={(record) => {
             setMyCorrection(record);

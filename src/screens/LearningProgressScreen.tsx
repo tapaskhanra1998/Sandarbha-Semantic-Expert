@@ -9,9 +9,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, WordRecord } from '../../shared/types.js';
+import type { CorpusLanguage } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 
 interface LearningProgressScreenProps {
+  language?: CorpusLanguage;
   words: WordRecord[];
   verifiedMcqs: HydratedMcq[];
   attempts: LearnerAttempt[];
@@ -22,6 +24,7 @@ interface LearningProgressScreenProps {
 }
 
 export function LearningProgressScreen({
+  language = 'sa',
   words,
   verifiedMcqs,
   attempts,
@@ -30,6 +33,8 @@ export function LearningProgressScreen({
   onInspectExplanation,
   onResetProgress,
 }: LearningProgressScreenProps) {
+  const isBn = language === 'bn';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
   const [confirmReset, setConfirmReset] = useState(false);
   const [wordSearch, setWordSearch] = useState('');
   const [wordLimit, setWordLimit] = useState(30);
@@ -114,7 +119,8 @@ export function LearningProgressScreen({
             My Learning Progress
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Track completed questions, contextual accuracy by Sanskrit headword, and revisit past explanations.
+            Track completed questions, contextual accuracy by {isBn ? 'Bengali' : 'Sanskrit'}{' '}
+            headword, and revisit past explanations.
           </p>
         </div>
 
@@ -221,7 +227,7 @@ export function LearningProgressScreen({
       <section className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-display text-lg font-semibold text-slate-900">
-            Accuracy by Sanskrit Word ({filteredWordStats.length.toLocaleString()})
+            Accuracy by {isBn ? 'Bengali' : 'Sanskrit'} Word ({filteredWordStats.length.toLocaleString()})
           </h2>
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -248,7 +254,7 @@ export function LearningProgressScreen({
             >
               <div className="space-y-1">
                 <div className="flex items-baseline gap-2">
-                  <span className="font-sa text-base font-semibold text-slate-900">
+                  <span className={`${scriptFont} text-base font-semibold text-slate-900`}>
                     {row.word.word}
                   </span>
                   <span className="text-xs text-slate-500">{row.word.transliteration}</span>
@@ -286,7 +292,7 @@ export function LearningProgressScreen({
               {visibleWordStats.map((row) => (
                 <tr key={row.word.word_id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
-                    <span className="font-sa font-semibold text-slate-900 mr-2">
+                    <span className={`${scriptFont} font-semibold text-slate-900 mr-2`}>
                       {row.word.word}
                     </span>
                     <span className="text-xs text-slate-500">{row.word.transliteration}</span>
@@ -384,7 +390,9 @@ export function LearningProgressScreen({
                       </div>
                       {mcq ? (
                         <>
-                          <p className="font-sa text-base text-slate-900">{mcq.sentence_sa}</p>
+                          <p className={`${scriptFont} text-base text-slate-900`}>
+                            {mcq.sentence_sa}
+                          </p>
                           <p className="text-xs text-slate-600">
                             Selected: <span className="font-medium">{mcq.options[att.selected_index]}</span>
                             {!att.is_correct && (

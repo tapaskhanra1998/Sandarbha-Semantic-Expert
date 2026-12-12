@@ -69,15 +69,21 @@ function toUtf8BomCsv(headers: string[], rows: Array<Array<unknown>>): string {
   return `\uFEFF${lines.join('\r\n')}`;
 }
 
-export function buildAdminDatasetManifest(ds: EditorialDataset): AdminDatasetManifest {
-  const amarakoshaMeaningsCount = ds.meanings.filter((m) => m.source_name === 'Amarakosha').length;
+export function buildAdminDatasetManifest(
+  ds: EditorialDataset,
+  language: 'sa' | 'bn' = 'sa'
+): AdminDatasetManifest {
+  const curatedSource = language === 'bn' ? 'Curated Bengali' : 'Amarakosha';
+  const wordnetSource = language === 'bn' ? 'Bengali WordNet' : 'Sanskrit WordNet';
+
+  const amarakoshaMeaningsCount = ds.meanings.filter((m) => m.source_name === curatedSource).length;
   const wordnetMeaningsCount = ds.meanings.filter(
-    (m) => m.source_name === 'Sanskrit WordNet'
+    (m) => m.source_name === wordnetSource
   ).length;
   const customMeaningsCount = ds.meanings.length - amarakoshaMeaningsCount - wordnetMeaningsCount;
 
-  const amarakoshaMcqsCount = ds.mcqs.filter((q) => q.source_name === 'Amarakosha').length;
-  const wordnetMcqsCount = ds.mcqs.filter((q) => q.source_name === 'Sanskrit WordNet').length;
+  const amarakoshaMcqsCount = ds.mcqs.filter((q) => q.source_name === curatedSource).length;
+  const wordnetMcqsCount = ds.mcqs.filter((q) => q.source_name === wordnetSource).length;
   const customMcqsCount = ds.mcqs.length - amarakoshaMcqsCount - wordnetMcqsCount;
 
   return {
@@ -200,18 +206,23 @@ function buildCombinedSourceCsv(
 
 export function generateExportFile(
   ds: EditorialDataset,
-  key: ExportArchiveKey
+  key: ExportArchiveKey,
+  language: 'sa' | 'bn' = 'sa'
 ): GeneratedExportFile {
+  const prefix = language === 'bn' ? 'sandarbha-bengali' : 'sandarbha';
+  const wordnetSource = language === 'bn' ? 'Bengali WordNet' : 'Sanskrit WordNet';
+  const curatedSource = language === 'bn' ? 'Curated Bengali' : 'Amarakosha';
+
   switch (key) {
     case 'full_json': {
       const full = {
         ...ds,
         hydratedMcqs: computeHydratedMcqs(ds, false),
-        manifest: buildAdminDatasetManifest(ds),
+        manifest: buildAdminDatasetManifest(ds, language),
       };
       return {
         key,
-        filename: 'sandarbha-full-processed-dataset.json',
+        filename: `${prefix}-full-processed-dataset.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(full, null, 2),
         rowCount: ds.words.length + ds.meanings.length + ds.mcqs.length,
@@ -221,7 +232,7 @@ export function generateExportFile(
     case 'words_json':
       return {
         key,
-        filename: 'sandarbha-words.json',
+        filename: `${prefix}-words.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(ds.words, null, 2),
         rowCount: ds.words.length,
@@ -230,7 +241,7 @@ export function generateExportFile(
     case 'words_csv':
       return {
         key,
-        filename: 'sandarbha-words.csv',
+        filename: `${prefix}-words.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: toUtf8BomCsv(
           ['word_id', 'word', 'transliteration', 'grammar_note', 'summary_en'],
@@ -242,7 +253,7 @@ export function generateExportFile(
     case 'meanings_json':
       return {
         key,
-        filename: 'sandarbha-meanings.json',
+        filename: `${prefix}-meanings.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(ds.meanings, null, 2),
         rowCount: ds.meanings.length,
@@ -251,7 +262,7 @@ export function generateExportFile(
     case 'meanings_csv':
       return {
         key,
-        filename: 'sandarbha-meanings.csv',
+        filename: `${prefix}-meanings.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: toUtf8BomCsv(
           [
@@ -289,7 +300,7 @@ export function generateExportFile(
     case 'sentences_json':
       return {
         key,
-        filename: 'sandarbha-sentences.json',
+        filename: `${prefix}-sentences.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(ds.sentences, null, 2),
         rowCount: ds.sentences.length,
@@ -298,7 +309,7 @@ export function generateExportFile(
     case 'sentences_csv':
       return {
         key,
-        filename: 'sandarbha-sentences.csv',
+        filename: `${prefix}-sentences.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: toUtf8BomCsv(
           [
@@ -335,7 +346,7 @@ export function generateExportFile(
       const hydrated = computeHydratedMcqs(ds, false);
       return {
         key,
-        filename: 'sandarbha-mcqs.json',
+        filename: `${prefix}-mcqs.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(hydrated, null, 2),
         rowCount: hydrated.length,
@@ -346,7 +357,7 @@ export function generateExportFile(
       const hydrated = computeHydratedMcqs(ds, false);
       return {
         key,
-        filename: 'sandarbha-mcqs.csv',
+        filename: `${prefix}-mcqs.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: toUtf8BomCsv(
           [
@@ -401,7 +412,7 @@ export function generateExportFile(
     case 'explanations_json':
       return {
         key,
-        filename: 'sandarbha-explanations.json',
+        filename: `${prefix}-explanations.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(ds.explanations, null, 2),
         rowCount: ds.explanations.length,
@@ -410,7 +421,7 @@ export function generateExportFile(
     case 'explanations_csv':
       return {
         key,
-        filename: 'sandarbha-explanations.csv',
+        filename: `${prefix}-explanations.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: toUtf8BomCsv(
           [
@@ -444,7 +455,7 @@ export function generateExportFile(
     case 'reviews_json':
       return {
         key,
-        filename: 'sandarbha-reviews.json',
+        filename: `${prefix}-reviews.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(ds.reviews, null, 2),
         rowCount: ds.reviews.length,
@@ -453,7 +464,7 @@ export function generateExportFile(
     case 'reviews_csv':
       return {
         key,
-        filename: 'sandarbha-reviews.csv',
+        filename: `${prefix}-reviews.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: toUtf8BomCsv(
           ['review_id', 'target_type', 'target_id', 'verification_status', 'reviewer', 'comment', 'updated_at'],
@@ -471,13 +482,13 @@ export function generateExportFile(
       };
 
     case 'wordnet_json': {
-      const slice = buildSourceSlice(ds, (src) => src === 'Sanskrit WordNet');
+      const slice = buildSourceSlice(ds, (src) => src === wordnetSource);
       return {
         key,
-        filename: 'sandarbha-wordnet-processed.json',
+        filename: `${prefix}-wordnet-processed.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(
-          { source: 'Sanskrit WordNet', exportedAt: new Date().toISOString(), ...slice },
+          { source: wordnetSource, exportedAt: new Date().toISOString(), ...slice },
           null,
           2
         ),
@@ -486,10 +497,10 @@ export function generateExportFile(
     }
 
     case 'wordnet_csv': {
-      const slice = buildSourceSlice(ds, (src) => src === 'Sanskrit WordNet');
+      const slice = buildSourceSlice(ds, (src) => src === wordnetSource);
       return {
         key,
-        filename: 'sandarbha-wordnet-processed.csv',
+        filename: `${prefix}-wordnet-processed.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: buildCombinedSourceCsv(slice.meanings, slice.mcqs),
         rowCount: slice.meanings.length + slice.mcqs.length,
@@ -497,13 +508,16 @@ export function generateExportFile(
     }
 
     case 'amarakosha_json': {
-      const slice = buildSourceSlice(ds, (src) => src === 'Amarakosha');
+      const slice = buildSourceSlice(ds, (src) => src === curatedSource);
       return {
         key,
-        filename: 'sandarbha-amarakosha-processed.json',
+        filename:
+          language === 'bn'
+            ? `${prefix}-curated-processed.json`
+            : 'sandarbha-amarakosha-processed.json',
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(
-          { source: 'Amarakosha', exportedAt: new Date().toISOString(), ...slice },
+          { source: curatedSource, exportedAt: new Date().toISOString(), ...slice },
           null,
           2
         ),
@@ -512,10 +526,13 @@ export function generateExportFile(
     }
 
     case 'amarakosha_csv': {
-      const slice = buildSourceSlice(ds, (src) => src === 'Amarakosha');
+      const slice = buildSourceSlice(ds, (src) => src === curatedSource);
       return {
         key,
-        filename: 'sandarbha-amarakosha-processed.csv',
+        filename:
+          language === 'bn'
+            ? `${prefix}-curated-processed.csv`
+            : 'sandarbha-amarakosha-processed.csv',
         mimeType: 'text/csv;charset=utf-8',
         content: buildCombinedSourceCsv(slice.meanings, slice.mcqs),
         rowCount: slice.meanings.length + slice.mcqs.length,
@@ -525,14 +542,14 @@ export function generateExportFile(
     case 'custom_json': {
       const slice = buildSourceSlice(
         ds,
-        (src) => src !== 'Amarakosha' && src !== 'Sanskrit WordNet'
+        (src) => src !== curatedSource && src !== wordnetSource
       );
       return {
         key,
-        filename: 'sandarbha-custom-kosha-processed.json',
+        filename: `${prefix}-custom-processed.json`,
         mimeType: 'application/json;charset=utf-8',
         content: JSON.stringify(
-          { source: 'Custom / Other Koshas', exportedAt: new Date().toISOString(), ...slice },
+          { source: 'Custom / Other Sources', exportedAt: new Date().toISOString(), ...slice },
           null,
           2
         ),
@@ -543,11 +560,11 @@ export function generateExportFile(
     case 'custom_csv': {
       const slice = buildSourceSlice(
         ds,
-        (src) => src !== 'Amarakosha' && src !== 'Sanskrit WordNet'
+        (src) => src !== curatedSource && src !== wordnetSource
       );
       return {
         key,
-        filename: 'sandarbha-custom-kosha-processed.csv',
+        filename: `${prefix}-custom-processed.csv`,
         mimeType: 'text/csv;charset=utf-8',
         content: buildCombinedSourceCsv(slice.meanings, slice.mcqs),
         rowCount: slice.meanings.length + slice.mcqs.length,

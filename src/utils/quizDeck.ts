@@ -1,6 +1,6 @@
 import { filterUniqueQuizMcqs } from '../../shared/dedupe.js';
 import type { HydratedMcq, LearnerAttempt } from '../../shared/types.js';
-import type { QuizSessionConfig } from '../types/app.js';
+import type { CorpusLanguage, QuizSessionConfig } from '../types/app.js';
 
 export function getDifficultWordIds(attempts: LearnerAttempt[]): Set<string> {
   const stats = new Map<string, { total: number; correct: number }>();
@@ -20,7 +20,8 @@ export function getDifficultWordIds(attempts: LearnerAttempt[]): Set<string> {
 export function buildQuizDeck(
   verifiedMcqs: HydratedMcq[],
   sessionConfig: QuizSessionConfig,
-  attempts: LearnerAttempt[]
+  attempts: LearnerAttempt[],
+  language: CorpusLanguage = 'sa'
 ): HydratedMcq[] {
   const uniqueMcqs = filterUniqueQuizMcqs(verifiedMcqs);
   const difficultWordIds = getDifficultWordIds(attempts);
@@ -32,7 +33,10 @@ export function buildQuizDeck(
     const diff = uniqueMcqs.filter((q) => difficultWordIds.has(q.word_id));
     list = diff.length > 0 ? diff : uniqueMcqs.slice(0, 10);
   } else if (sessionConfig.mode === 'demo10') {
-    const demoIds = ['Q001', 'Q011', 'Q021', 'Q031', 'Q039', 'Q047', 'Q057', 'Q063', 'Q069', 'Q075'];
+    const demoIds =
+      language === 'bn'
+        ? ['BQ001', 'BQ002', 'BQ003', 'BQ004', 'BQ005', 'BQ006', 'BQ007', 'BQ008', 'BQ009', 'BQ010']
+        : ['Q001', 'Q011', 'Q021', 'Q031', 'Q039', 'Q047', 'Q057', 'Q063', 'Q069', 'Q075'];
     const byId = new Map(uniqueMcqs.map((q) => [q.mcq_id, q]));
     const curated = demoIds.map((id) => byId.get(id)).filter((x): x is HydratedMcq => Boolean(x));
     list = curated.length > 0 ? curated : uniqueMcqs.slice(0, 10);

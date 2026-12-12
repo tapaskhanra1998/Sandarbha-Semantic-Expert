@@ -5,6 +5,11 @@ import {
   type CompactAmarakoshaBundle,
 } from '../../shared/amarakoshaLoader.js';
 import {
+  mergeBengaliWordNetBundleIntoDataset,
+  type CompactBengaliWordNetBundle,
+} from '../../shared/bengaliWordnetLoader.js';
+import { buildInitialBengaliDataset } from '../../shared/data/bengaliDataset.js';
+import {
   applyVerificationStatusUpdate,
   buildInitialEditorialDataset,
   computeHydratedMcqs,
@@ -33,10 +38,16 @@ import {
 
 const DATA_DIR = path.resolve(process.cwd(), 'server/runtime-data');
 const ADMIN_ARCHIVE_DIR = path.join(DATA_DIR, 'admin-archives');
+const BENGALI_ADMIN_ARCHIVE_DIR = path.join(ADMIN_ARCHIVE_DIR, 'bengali');
 const EDITORIAL_FILE = path.join(DATA_DIR, 'editorial-dataset.json');
+const BENGALI_EDITORIAL_FILE = path.join(DATA_DIR, 'bengali-editorial-dataset.json');
 const PROGRESS_FILE = path.join(DATA_DIR, 'learner-attempts.json');
 const WORDNET_BUNDLE_PATH = path.resolve(process.cwd(), 'public/data/wordnet-polysemous.json');
 const AMARAKOSHA_BUNDLE_PATH = path.resolve(process.cwd(), 'public/data/amarakosha-polysemous.json');
+const BENGALI_WORDNET_BUNDLE_PATH = path.resolve(
+  process.cwd(),
+  'public/data/bengali-wordnet-polysemous.json'
+);
 
 export interface SavedAdminManifest extends AdminDatasetManifest {
   savedToDisk: boolean;
@@ -78,31 +89,62 @@ function safeWriteText(dirPath: string, filePath: string, content: string): bool
   return false;
 }
 
-let cachedDataset: EditorialDataset | null = null;
+let cachedDatasetSa: EditorialDataset | null = null;
+let cachedDatasetBn: EditorialDataset | null = null;
 let cachedAttempts: LearnerAttempt[] | null = null;
-let cachedFullProcessed: EditorialDataset | null = null;
-let initialArchiveSyncDone = false;
+let cachedFullProcessedSa: EditorialDataset | null = null;
+let cachedFullProcessedBn: EditorialDataset | null = null;
+let initialArchiveSyncDoneSa = false;
+let initialArchiveSyncDoneBn = false;
 
-export function getEditorialDataset(): EditorialDataset {
-  if (cachedDataset) return cachedDataset;
+export function getEditorialDataset(language: 'sa' | 'bn' = 'sa'): EditorialDataset {
+  if (language === 'bn') {
+    if (cachedDatasetBn) return cachedDatasetBn;
+    const parsed = safeReadJson<EditorialDataset>(BENGALI_EDITORIAL_FILE);
+    if (parsed && Array.isArray(parsed.mcqs) && parsed.mcqs.length > 0) {
+      cachedDatasetBn = parsed;
+      return cachedDatasetBn;
+    }
+    cachedDatasetBn = buildInitialBengaliDataset();
+    safeWriteText(DATA_DIR, BENGALI_EDITORIAL_FILE, JSON.stringify(cachedDatasetBn, null, 2));
+    return cachedDatasetBn;
+  }
+
+  if (cachedDatasetSa) return cachedDatasetSa;
 
   const parsed = safeReadJson<EditorialDataset>(EDITORIAL_FILE);
   if (parsed && Array.isArray(parsed.mcqs) && parsed.mcqs.length > 0) {
-    cachedDataset = parsed;
-    return cachedDataset;
+    cachedDatasetSa = parsed;
+    return cachedDatasetSa;
   }
 
-  cachedDataset = buildInitialEditorialDataset();
-  safeWriteText(DATA_DIR, EDITORIAL_FILE, JSON.stringify(cachedDataset, null, 2));
-  return cachedDataset;
+  cachedDatasetSa = buildInitialEditorialDataset();
+  safeWriteText(DATA_DIR, EDITORIAL_FILE, JSON.stringify(cachedDatasetSa, null, 2));
+  return cachedDatasetSa;
 }
 
 /**
  * Combines the curated editorial dataset (and any server-saved overrides)
- * with the full processed WordNet and Amarakosha polysemous bundles.
+ * with the full processed WordNet (Sanskrit/Bengali) and Amarakosha polysemous bundles.
  */
-export function getFullProcessedDataset(): EditorialDataset {
-  if (cachedFullProcessed) return cachedFullProcessed;
+export function getFullProcessedDataset(language: 'sa' | 'bn' = 'sa'): EditorialDataset {
+  if (language === 'bn') {
+    if (cachedFullProcessedBn) return cachedFullProcessedBn;
+
+    let full = buildInitialBengaliDataset();
+    const bnWnBundle = safeReadJson<CompactBengaliWordNetBundle>(BENGALI_WORDNET_BUNDLE_PATH);
+    if (bnWnBundle && Array.isArray(bnWnBundle.words)) {
+      full = mergeBengaliWordNetBundleIntoDataset(full, bnWnBundle);
+    }
+
+    const editorial = getEditorialDataset('bn');
+    full = mergeEditorialDatasets(full, editorial);
+
+    cachedFullProcessedBn = full;
+    return cachedFullProcessedBn;
+  }
+
+  if (cachedFullProcessedSa) return cachedFullProcessedSa;
 
   let full = buildInitialEditorialDataset();
 
@@ -116,26 +158,36 @@ export function getFullProcessedDataset(): EditorialDataset {
     full = mergeAmarakoshaBundleIntoDataset(full, akBundle);
   }
 
-  const editorial = getEditorialDataset();
+  const editorial = getEditorialDataset('sa');
   full = mergeEditorialDatasets(full, editorial);
 
-  cachedFullProcessed = full;
-  return cachedFullProcessed;
+  cachedFullProcessedSa = full;
+  return cachedFullProcessedSa;
 }
 
 /**
  * Writes every processed dataset file (CSV + JSON per sheet & per dictionary source)
- * to server/runtime-data/admin-archives/ for admin-only retention and 1-click download.
+ * to server/runtime-data/admin-archives/ (or .../bengali/) for admin-only retention and 1-click download.
  */
-export function syncProcessedAdminArchives(overrideDataset?: EditorialDataset): SavedAdminManifest {
+export function syncProcessedAdminArchives(
+  overrideDataset?: EditorialDataset,
+  language: 'sa' | 'bn' = 'sa'
+): SavedAdminManifest {
   const full = overrideDataset
-    ? mergeEditorialDatasets(getFullProcessedDataset(), overrideDataset)
-    : getFullProcessedDataset();
+    ? mergeEditorialDatasets(getFullProcessedDataset(language), overrideDataset)
+    : getFullProcessedDataset(language);
   if (overrideDataset) {
-    cachedFullProcessed = full;
+    if (language === 'bn') cachedFullProcessedBn = full;
+    else cachedFullProcessedSa = full;
   }
 
-  const baseManifest = buildAdminDatasetManifest(full);
+  const targetDir = language === 'bn' ? BENGALI_ADMIN_ARCHIVE_DIR : ADMIN_ARCHIVE_DIR;
+  const archiveRelPath =
+    language === 'bn'
+      ? 'server/runtime-data/admin-archives/bengali'
+      : 'server/runtime-data/admin-archives';
+
+  const baseManifest = buildAdminDatasetManifest(full, language);
   const fileEntries: Array<{
     key: ExportArchiveKey;
     filename: string;
@@ -145,7 +197,7 @@ export function syncProcessedAdminArchives(overrideDataset?: EditorialDataset): 
 
   let allSaved = true;
   for (const key of ALL_ARCHIVE_KEYS) {
-    const file = generateExportFile(full, key);
+    const file = generateExportFile(full, key, language);
     const bytes = Buffer.byteLength(file.content, 'utf-8');
     fileEntries.push({
       key,
@@ -153,87 +205,104 @@ export function syncProcessedAdminArchives(overrideDataset?: EditorialDataset): 
       rowCount: file.rowCount,
       bytes,
     });
-    const wrote = safeWriteText(
-      ADMIN_ARCHIVE_DIR,
-      path.join(ADMIN_ARCHIVE_DIR, file.filename),
-      file.content
-    );
+    const wrote = safeWriteText(targetDir, path.join(targetDir, file.filename), file.content);
     if (!wrote) allSaved = false;
   }
 
   const savedManifest: SavedAdminManifest = {
     ...baseManifest,
     savedToDisk: allSaved,
-    archiveDirectory: 'server/runtime-data/admin-archives',
+    archiveDirectory: archiveRelPath,
     files: fileEntries,
   };
 
   safeWriteText(
-    ADMIN_ARCHIVE_DIR,
-    path.join(ADMIN_ARCHIVE_DIR, 'manifest.json'),
+    targetDir,
+    path.join(targetDir, 'manifest.json'),
     JSON.stringify(savedManifest, null, 2)
   );
-  initialArchiveSyncDone = true;
+  if (language === 'bn') initialArchiveSyncDoneBn = true;
+  else initialArchiveSyncDoneSa = true;
   return savedManifest;
 }
 
-export function ensureAdminArchivesInitialized(): void {
-  if (initialArchiveSyncDone) return;
-  const manifestPath = path.join(ADMIN_ARCHIVE_DIR, 'manifest.json');
+export function ensureAdminArchivesInitialized(language: 'sa' | 'bn' = 'sa'): void {
+  if (language === 'bn' ? initialArchiveSyncDoneBn : initialArchiveSyncDoneSa) return;
+  const targetDir = language === 'bn' ? BENGALI_ADMIN_ARCHIVE_DIR : ADMIN_ARCHIVE_DIR;
+  const manifestPath = path.join(targetDir, 'manifest.json');
   const existing = safeReadJson<SavedAdminManifest>(manifestPath);
   if (existing && existing.savedToDisk && existing.files?.length === ALL_ARCHIVE_KEYS.length) {
-    const full = getFullProcessedDataset();
+    const full = getFullProcessedDataset(language);
     if (
       existing.wordsCount === full.words.length &&
       existing.meaningsCount === full.meanings.length &&
       existing.mcqsCount === full.mcqs.length
     ) {
-      initialArchiveSyncDone = true;
+      if (language === 'bn') initialArchiveSyncDoneBn = true;
+      else initialArchiveSyncDoneSa = true;
       return;
     }
   }
-  syncProcessedAdminArchives();
+  syncProcessedAdminArchives(undefined, language);
 }
 
-export function getAdminExportArchive(key: ExportArchiveKey): GeneratedExportFile {
-  ensureAdminArchivesInitialized();
-  return generateExportFile(getFullProcessedDataset(), key);
+export function getAdminExportArchive(
+  key: ExportArchiveKey,
+  language: 'sa' | 'bn' = 'sa'
+): GeneratedExportFile {
+  ensureAdminArchivesInitialized(language);
+  return generateExportFile(getFullProcessedDataset(language), key, language);
 }
 
-export function saveEditorialDataset(next: EditorialDataset): EditorialDataset {
-  cachedDataset = next;
-  cachedFullProcessed = null;
+export function saveEditorialDataset(
+  next: EditorialDataset,
+  language: 'sa' | 'bn' = 'sa'
+): EditorialDataset {
+  if (language === 'bn') {
+    cachedDatasetBn = next;
+    cachedFullProcessedBn = null;
+    safeWriteText(DATA_DIR, BENGALI_EDITORIAL_FILE, JSON.stringify(next, null, 2));
+    syncProcessedAdminArchives(undefined, 'bn');
+    return cachedDatasetBn;
+  }
+
+  cachedDatasetSa = next;
+  cachedFullProcessedSa = null;
   safeWriteText(DATA_DIR, EDITORIAL_FILE, JSON.stringify(next, null, 2));
-  syncProcessedAdminArchives();
-  return cachedDataset;
+  syncProcessedAdminArchives(undefined, 'sa');
+  return cachedDatasetSa;
 }
 
-export function getHydratedMcqs(onlyVerified = false): HydratedMcq[] {
-  return computeHydratedMcqs(getEditorialDataset(), onlyVerified);
+export function getHydratedMcqs(onlyVerified = false, language: 'sa' | 'bn' = 'sa'): HydratedMcq[] {
+  return computeHydratedMcqs(getEditorialDataset(language), onlyVerified);
 }
 
 export function updateVerificationStatus(
   targetType: 'meaning' | 'mcq',
   targetId: string,
   status: VerificationStatus,
-  comment?: string
+  comment?: string,
+  language: 'sa' | 'bn' = 'sa'
 ): EditorialDataset {
   const updated = applyVerificationStatusUpdate(
-    getEditorialDataset(),
+    getEditorialDataset(language),
     targetType,
     targetId,
     status,
     comment
   );
-  return saveEditorialDataset(updated);
+  return saveEditorialDataset(updated, language);
 }
 
-export function publishImportedEntries(payload: {
-  meanings?: MeaningRecord[];
-  mcqs?: HydratedMcq[];
-}): EditorialDataset {
-  const updated = mergeImportedEntries(getEditorialDataset(), payload);
-  return saveEditorialDataset(updated);
+export function publishImportedEntries(
+  payload: {
+    meanings?: MeaningRecord[];
+    mcqs?: HydratedMcq[];
+  },
+  language: 'sa' | 'bn' = 'sa'
+): EditorialDataset {
+  const updated = mergeImportedEntries(getEditorialDataset(language), payload);
+  return saveEditorialDataset(updated, language);
 }
 
 // ==================== Separate Learner Progress Store ====================

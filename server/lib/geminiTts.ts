@@ -46,6 +46,7 @@ export interface TtsSynthesisInput {
   transliteration?: string;
   slow?: boolean;
   voice?: string;
+  language?: 'sa' | 'bn';
 }
 
 export type TtsSynthesisResult =
@@ -55,20 +56,29 @@ export type TtsSynthesisResult =
 export async function synthesizeIndicSanskritSpeech(
   input: TtsSynthesisInput
 ): Promise<TtsSynthesisResult> {
+  const language: 'sa' | 'bn' = input.language === 'bn' ? 'bn' : 'sa';
+  const isBengali = language === 'bn';
   const ttsAi = getTtsClient();
   if (!ttsAi) {
     return {
       ok: false,
       status: 503,
-      error:
-        'Server Gemini Sanskrit TTS is unavailable (GEMINI_API_KEY not configured). Using Device Sanskrit Phonetic Voice.',
+      error: isBengali
+        ? 'Server Gemini Bengali TTS is unavailable (GEMINI_API_KEY not configured). Using Device Bengali Voice.'
+        : 'Server Gemini Sanskrit TTS is unavailable (GEMINI_API_KEY not configured). Using Device Sanskrit Phonetic Voice.',
     };
   }
 
-  // Preserve original Sanskrit text, sandhi, punctuation, avagraha, and word order untouched
+  // Preserve original script, punctuation, and word order untouched
   const originalText = String(input.text ?? '').trim();
   if (!originalText) {
-    return { ok: false, status: 400, error: 'Sanskrit text is required for pronunciation.' };
+    return {
+      ok: false,
+      status: 400,
+      error: isBengali
+        ? 'Bengali text is required for pronunciation.'
+        : 'Sanskrit text is required for pronunciation.',
+    };
   }
   if (originalText.length > 500) {
     return {
@@ -81,7 +91,7 @@ export async function synthesizeIndicSanskritSpeech(
   const voice =
     typeof input.voice === 'string' && ALLOWED_VOICES.has(input.voice) ? input.voice : 'Kore';
   const slow = Boolean(input.slow);
-  const cacheKey = `${voice}|${originalText}`;
+  const cacheKey = `${language}|${voice}|${originalText}`;
 
   const cachedAudio = serverAudioCache.get(cacheKey);
   if (cachedAudio) {
@@ -95,15 +105,23 @@ export async function synthesizeIndicSanskritSpeech(
   }
 
   const paceInstruction = slow
-    ? 'Speak slowly and deliberately for Sanskrit learners, pausing slightly at word and sandhi boundaries.'
+    ? isBengali
+      ? 'Speak slowly and clearly for Bengali learners, pausing naturally at phrase boundaries.'
+      : 'Speak slowly and deliberately for Sanskrit learners, pausing slightly at word and sandhi boundaries.'
     : 'Speak at a calm, measured, natural scholarly cadence.';
 
-  const style = [
-    'Classical Sanskrit (sa-IN) scholar reading pure Sanskrit Devanagari — NOT Hindi.',
-    paceInstruction,
-    'Strictly maintain traditional Pāṇinian Sanskrit phonology: pronounce every inherent short vowel a (अकारान्त) including word-final consonants without Hindi schwa deletion.',
-    'Clearly distinguish hrasva (short) vs dīrgha (long) vowels, dental vs retroflex consonants, aspirated vs unaspirated stops, anusvāra (ं), echoed visarga (ः), avagraha (ऽ), conjunct consonants, and pronounce ज्ञ as Sanskrit jña (never Hindi gya).',
-  ].join(' ');
+  const style = isBengali
+    ? [
+        'Native Standard Colloquial Bengali (প্রমিত বাংলা / bn-IN) scholar reading pure Bengali script — NOT Hindi.',
+        paceInstruction,
+        'Articulate natural Bengali phonology: rounded অ (o/ô), clear dental vs retroflex stops, retroflex flaps ড়/ঢ়, nasalized candrabindu (ঁ), anusvāra (ং as ng), palatal শ/ষ/স (sh), conjuncts like ক্ষ (kkh/kh) and জ্ঞ (gg), and authentic Bengali sentence intonation without Hindi accent.',
+      ].join(' ')
+    : [
+        'Classical Sanskrit (sa-IN) scholar reading pure Sanskrit Devanagari — NOT Hindi.',
+        paceInstruction,
+        'Strictly maintain traditional Pāṇinian Sanskrit phonology: pronounce every inherent short vowel a (अकारान्त) including word-final consonants without Hindi schwa deletion.',
+        'Clearly distinguish hrasva (short) vs dīrgha (long) vowels, dental vs retroflex consonants, aspirated vs unaspirated stops, anusvāra (ं), echoed visarga (ः), avagraha (ऽ), conjunct consonants, and pronounce ज्ञ as Sanskrit jña (never Hindi gya).',
+      ].join(' ');
 
   try {
     const response = await ttsAi.models.generateContent({

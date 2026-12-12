@@ -1,4 +1,9 @@
 import {
+  bengaliToLatin,
+  canonicalizeBengaliHeadword,
+  isBengaliText,
+} from './bengali.js';
+import {
   canonicalizeHeadword,
   devanagariToIast,
   normalizeSenseSignature,
@@ -12,6 +17,10 @@ import type {
   WordRecord,
 } from './types.js';
 
+function canonicalizeAnyHeadword(raw: string): string {
+  return isBengaliText(raw) ? canonicalizeBengaliHeadword(raw) : canonicalizeHeadword(raw);
+}
+
 export function buildWordCanonicalLookup(words: WordRecord[]): {
   byWordId: Map<string, WordRecord>;
   byCanonicalWord: Map<string, WordRecord>;
@@ -20,7 +29,7 @@ export function buildWordCanonicalLookup(words: WordRecord[]): {
   const byCanonicalWord = new Map<string, WordRecord>();
   for (const w of words) {
     byWordId.set(w.word_id, w);
-    const canon = canonicalizeHeadword(w.word);
+    const canon = canonicalizeAnyHeadword(w.word);
     if (canon && !byCanonicalWord.has(canon)) {
       byCanonicalWord.set(canon, w);
     }
@@ -37,7 +46,8 @@ export function resolveCanonicalWordId(
   existingWords: WordRecord[],
   extraAllocated: Map<string, WordRecord>
 ): { wordId: string; word: string; created?: WordRecord } {
-  const canon = canonicalizeHeadword(rawWord) || rawWord.trim();
+  const isBn = isBengaliText(rawWord) || rawWordId.startsWith('BW') || existingWords.some((w) => w.word_id.startsWith('BW'));
+  const canon = canonicalizeAnyHeadword(rawWord) || rawWord.trim();
   const { byWordId, byCanonicalWord } = buildWordCanonicalLookup(existingWords);
 
   if (canon && byCanonicalWord.has(canon)) {
@@ -64,16 +74,20 @@ export function resolveCanonicalWordId(
   }
 
   const assignedId =
-    rawWordId && rawWordId !== 'W000' && !byWordId.has(rawWordId)
+    rawWordId && rawWordId !== 'W000' && rawWordId !== 'BW000' && !byWordId.has(rawWordId)
       ? rawWordId
-      : `W${String(nextNum).padStart(3, '0')}`;
+      : `${isBn ? 'BW' : 'W'}${String(nextNum).padStart(3, '0')}`;
 
   const created: WordRecord = {
     word_id: assignedId,
     word: canon || rawWord,
-    transliteration: devanagariToIast(canon || rawWord),
+    transliteration: isBn
+      ? bengaliToLatin(canon || rawWord)
+      : devanagariToIast(canon || rawWord),
     grammar_note: rawWord || canon,
-    summary_en: `Polysemous Sanskrit entry for ${canon || rawWord}.`,
+    summary_en: isBn
+      ? `Polysemous Bengali entry for ${canon || rawWord}.`
+      : `Polysemous Sanskrit entry for ${canon || rawWord}.`,
   };
   if (canon) extraAllocated.set(canon, created);
   return { wordId: created.word_id, word: created.word, created };

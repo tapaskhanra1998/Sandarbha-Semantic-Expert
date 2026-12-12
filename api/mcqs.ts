@@ -1,3 +1,4 @@
+import { buildInitialBengaliDataset } from '../shared/data/bengaliDataset.js';
 import {
   buildInitialEditorialDataset,
   computeHydratedMcqs,
@@ -5,7 +6,8 @@ import {
 import type { VercelRequestLike, VercelResponseLike } from '../server/lib/vercelTypes.js';
 
 export default function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  const ds = buildInitialEditorialDataset();
+  const isBn = req.query?.lang === 'bn';
+  const ds = isBn ? buildInitialBengaliDataset() : buildInitialEditorialDataset();
   let mcqs = computeHydratedMcqs(ds, true);
 
   const wordId = typeof req.query.word_id === 'string' ? req.query.word_id.trim() : '';

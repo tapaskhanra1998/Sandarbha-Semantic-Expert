@@ -127,10 +127,12 @@ export interface ImportValidationResult {
 
 export type WordCorrectionStatus = 'pending' | 'accepted' | 'edited_accepted' | 'rejected';
 export type CorrectionTargetType = 'meaning' | 'sentence_mcq';
+export type CorrectionScope = 'headword' | 'meaning' | 'example_sentence' | 'sentence_mcq';
 
 export interface WordCorrectionRecord {
   correction_id: string;
   targetType?: CorrectionTargetType;
+  correctionScope?: CorrectionScope;
   word_id: string;
   meaning_id: string;
   entry_id: string;
@@ -164,6 +166,7 @@ export interface WordCorrectionRecord {
   status: WordCorrectionStatus;
   adminComment?: string;
   reviewedByUid?: string;
+  reviewedByName?: string;
   reviewedByEmail?: string;
   createdAtIso?: string;
   updatedAtIso?: string;

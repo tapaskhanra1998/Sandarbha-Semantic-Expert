@@ -7,7 +7,7 @@ import type {
   WordCorrectionRecord,
   WordRecord,
 } from '../../shared/types.js';
-import type { QuizSessionConfig } from '../types/app.js';
+import type { CorpusLanguage, QuizSessionConfig } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { db } from '../firebase.js';
 import { SentenceHighlight } from '../components/SentenceHighlight.js';
@@ -18,6 +18,7 @@ import { parseWordCorrectionDoc } from '../utils/corrections.js';
 import { buildQuizDeck, getDifficultWordIds } from '../utils/quizDeck.js';
 
 interface ContextDetectiveScreenProps {
+  language?: CorpusLanguage;
   words: WordRecord[];
   verifiedMcqs: HydratedMcq[];
   attempts: LearnerAttempt[];
@@ -29,6 +30,7 @@ interface ContextDetectiveScreenProps {
 }
 
 export function ContextDetectiveScreen({
+  language = 'sa',
   words,
   verifiedMcqs,
   attempts,
@@ -38,6 +40,8 @@ export function ContextDetectiveScreen({
   onChangeIndex,
   onSubmitAttempt,
 }: ContextDetectiveScreenProps) {
+  const isBn = language === 'bn';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
   const { user } = useAuth();
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
@@ -114,8 +118,8 @@ export function ContextDetectiveScreen({
   }, [words, verifiedMcqs, wordFilterSearch]);
 
   const deck = useMemo(
-    () => buildQuizDeck(verifiedMcqs, sessionConfig, attempts),
-    [verifiedMcqs, sessionConfig, attempts]
+    () => buildQuizDeck(verifiedMcqs, sessionConfig, attempts, language),
+    [verifiedMcqs, sessionConfig, attempts, language]
   );
 
   const safeIndex = Math.min(currentIndex, Math.max(0, deck.length - 1));
@@ -214,7 +218,7 @@ export function ContextDetectiveScreen({
             </div>
 
             <select
-              aria-label="Filter quiz by Sanskrit word"
+              aria-label={isBn ? 'Filter quiz by Bengali word' : 'Filter quiz by Sanskrit word'}
               value={sessionConfig.mode === 'word' ? sessionConfig.wordId ?? '' : ''}
               onChange={(e) => {
                 const val = e.target.value;
@@ -243,7 +247,7 @@ export function ContextDetectiveScreen({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-medium text-slate-700">
-              {activeMcq.mcq_id === 'Q001' ? 'Demo Question · ' : ''}
+              {activeMcq.mcq_id === (isBn ? 'BQ001' : 'Q001') ? 'Demo Question · ' : ''}
               Question <span className="font-mono-tabular">{safeIndex + 1}</span> of{' '}
               <span className="font-mono-tabular">{deck.length}</span>
             </span>
@@ -259,10 +263,14 @@ export function ContextDetectiveScreen({
           </div>
         </div>
 
-        {/* Sanskrit Sentence Stage */}
+        {/* Native Script Sentence Stage */}
         <div className="space-y-3 border-y border-slate-200 py-5 sm:py-6">
           <p className="text-xl leading-relaxed text-slate-900 sm:text-[26px]">
-            <SentenceHighlight sentence={activeMcq.sentence_sa} target={activeMcq.target_word} />
+            <SentenceHighlight
+              sentence={activeMcq.sentence_sa}
+              target={activeMcq.target_word}
+              language={language}
+            />
           </p>
 
           {showTranslation ? (
@@ -304,20 +312,21 @@ export function ContextDetectiveScreen({
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <PronounceButton
-                speechKey={`quiz-sent-${activeMcq.mcq_id}`}
+                speechKey={`quiz-sent-${language}-${activeMcq.mcq_id}`}
+                language={language}
                 text={activeMcq.sentence_sa}
                 label="Listen Sentence"
                 size="sm"
                 variant="subtle"
               />
-              <VoiceSettingsControl compact />
+              <VoiceSettingsControl language={language} compact />
               <button
                 type="button"
                 onClick={() => setCorrectionMcq(activeMcq)}
                 className="inline-flex min-h-[36px] sm:min-h-[30px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] whitespace-nowrap cursor-pointer"
               >
                 <Edit3 className="h-3 w-3" />
-                Correction
+                Correct Sentence
               </button>
             </div>
           </div>
@@ -345,7 +354,12 @@ export function ContextDetectiveScreen({
                     ? 'Edited & accepted by admin'
                     : 'Accepted by admin'}
                 </span>
-                {uc.reviewedByEmail && ` (${uc.reviewedByEmail})`}
+                {(uc.reviewedByName || uc.reviewedByEmail) &&
+                  ` (${
+                    uc.reviewedByName && uc.reviewedByEmail
+                      ? `${uc.reviewedByName} · ${uc.reviewedByEmail}`
+                      : uc.reviewedByName || uc.reviewedByEmail
+                  })`}
                 {uc.adminComment && ` — ${uc.adminComment}`}
               </p>
             );
@@ -354,7 +368,9 @@ export function ContextDetectiveScreen({
           {showClueHint && (
             <div className="mt-2 rounded-lg border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs text-slate-700">
               <span className="font-medium text-slate-900">Clue Words:</span>{' '}
-              <span className="font-sa font-medium">{activeMcq.explanation.context_clue_sa}</span>{' '}
+              <span className={`${scriptFont} font-medium`}>
+                {activeMcq.explanation.context_clue_sa}
+              </span>{' '}
               — {activeMcq.explanation.context_clue_en}
             </div>
           )}
@@ -364,11 +380,13 @@ export function ContextDetectiveScreen({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-base sm:text-lg font-semibold text-slate-900">
-              What does <span className="font-sa text-[#1E40AF]">{activeMcq.target_word}</span> mean
+              What does{' '}
+              <span className={`${scriptFont} text-[#1E40AF]`}>{activeMcq.target_word}</span> mean
               in this sentence?
             </h2>
             <PronounceButton
-              speechKey={`quiz-word-${activeMcq.mcq_id}`}
+              speechKey={`quiz-word-${language}-${activeMcq.mcq_id}`}
+              language={language}
               text={activeMcq.target_word}
               transliteration={activeMcq.transliteration}
               label="Pronounce Word"
@@ -463,8 +481,10 @@ export function ContextDetectiveScreen({
 
       {correctionMcq && (
         <WordCorrectionModal
-          key={correctionMcq.mcq_id}
+          key={`${language}-${correctionMcq.mcq_id}`}
           mcq={correctionMcq}
+          language={language}
+          initialScope="sentence_mcq"
           hideAnswerSpoilers
           onClose={() => setCorrectionMcq(null)}
           onSubmitted={(record) => {

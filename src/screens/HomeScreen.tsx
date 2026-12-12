@@ -5,17 +5,21 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  Edit3,
   HelpCircle,
   LineChart,
   LogIn,
   Search,
 } from 'lucide-react';
 import type { HydratedMcq, LearnerAttempt, MeaningRecord, WordRecord } from '../../shared/types.js';
-import type { QuizSessionConfig, ScreenId } from '../types/app.js';
+import type { CorpusLanguage, QuizSessionConfig, ScreenId } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { PronounceButton } from '../components/PronounceButton.js';
+import { WordCorrectionModal } from '../components/WordCorrectionModal.js';
 
 interface HomeScreenProps {
+  language: CorpusLanguage;
+  onSwitchLanguage: (lang: CorpusLanguage) => void;
   words: WordRecord[];
   meanings: MeaningRecord[];
   verifiedMcqs: HydratedMcq[];
@@ -27,6 +31,8 @@ interface HomeScreenProps {
 }
 
 export function HomeScreen({
+  language,
+  onSwitchLanguage,
   words,
   meanings,
   verifiedMcqs,
@@ -38,7 +44,16 @@ export function HomeScreen({
 }: HomeScreenProps) {
   const [searchInput, setSearchInput] = useState('');
   const [guideOpen, setGuideOpen] = useState(true);
+  const [featuredCorrectionMcq, setFeaturedCorrectionMcq] = useState<HydratedMcq | null>(null);
+  const [correctionNotice, setCorrectionNotice] = useState<string | null>(null);
   const { user, isAdmin, signingIn, signInWithGoogle } = useAuth();
+  const isBn = language === 'bn';
+  const scriptFont = isBn ? 'font-bn' : 'font-sa';
+  const demoMcqId = isBn ? 'BQ001' : 'Q001';
+  const featuredMcq = useMemo(
+    () => verifiedMcqs.find((q) => q.mcq_id === demoMcqId) ?? verifiedMcqs[0] ?? null,
+    [verifiedMcqs, demoMcqId]
+  );
 
   const uniqueCompletedIds = new Set(attempts.map((a) => a.mcq_id));
   const totalAttempts = attempts.length;
@@ -117,22 +132,63 @@ export function HomeScreen({
         </div>
       )}
 
+      {/* Edition Switcher Link */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-2.5 text-xs text-slate-700 sm:px-5">
+        {isBn ? (
+          <>
+            <span>
+              <strong className="text-[#1E40AF]">Sandarbha বাংলা (সন্দর্ভ)</strong> — Context-aware Bengali polysemy explorer &amp; WordNet quiz
+            </span>
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onSwitchLanguage('sa');
+              }}
+              className="font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
+            >
+              Switch to Sanskrit Edition (<span className="font-sa">सन्दर्भः</span>) →
+            </a>
+          </>
+        ) : (
+          <>
+            <span>
+              <strong className="text-[#1E40AF]">New Edition:</strong> Explore Bengali polysemous words &amp; context clues powered by Bengali WordNet.
+            </span>
+            <a
+              href="/bengali"
+              onClick={(e) => {
+                e.preventDefault();
+                onSwitchLanguage('bn');
+              }}
+              className="font-medium text-[#1E40AF] hover:underline whitespace-nowrap"
+            >
+              Open Bengali Edition (<span className="font-bn">বাংলা · সন্দর্ভ</span>) →
+            </a>
+          </>
+        )}
+      </div>
+
       {/* Hero Section */}
       <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-10">
         <div className="grid grid-cols-1 items-stretch gap-6 sm:gap-8 lg:grid-cols-12">
           <div className="lg:col-span-7 flex flex-col justify-between space-y-6">
             <div className="space-y-3">
               <p className="text-xs font-medium tracking-wide text-slate-500">
-                Welcome to Sandarbha · Context-Aware Sanskrit Learning System
+                {isBn
+                  ? 'Welcome to Sandarbha বাংলা · Context-Aware Bengali Learning System'
+                  : 'Welcome to Sandarbha · Context-Aware Sanskrit Learning System'}
               </p>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
-                <span className="font-sa block text-[#1E40AF] mb-2">अर्थः सन्दर्भे प्रकाशते।</span>
+                <span className={`${scriptFont} block text-[#1E40AF] mb-2`}>
+                  {isBn ? 'প্রসঙ্গেই অর্থের প্রকাশ।' : 'अर्थः सन्दर्भे प्रकाशते।'}
+                </span>
                 Discover meaning through context.
               </h1>
               <p className="max-w-xl text-sm sm:text-base leading-relaxed text-slate-600">
-                Meaning becomes clear through context. Explore polysemous Sanskrit words across
-                Amarakosha and Sanskrit WordNet, study grammatical clues in real sentences, and
-                practice with {verifiedMcqs.length} verified contextual MCQs.
+                {isBn
+                  ? `Meaning becomes clear through context. Explore polysemous Bengali words across Bengali WordNet and our curated Bengali lexicon, study grammatical clues in real sentences, and practice with ${verifiedMcqs.length.toLocaleString()} verified contextual MCQs.`
+                  : `Meaning becomes clear through context. Explore polysemous Sanskrit words across Amarakosha and Sanskrit WordNet, study grammatical clues in real sentences, and practice with ${verifiedMcqs.length.toLocaleString()} verified contextual MCQs.`}
               </p>
             </div>
 
@@ -145,8 +201,12 @@ export function HomeScreen({
                     type="text"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Search Sanskrit word, transliteration, or meaning (e.g., बल, guru, रस)..."
-                    aria-label="Search Sanskrit words"
+                    placeholder={
+                      isBn
+                        ? 'Search Bengali word, transliteration, or meaning (e.g., অর্থ, পাত্র, খোলা, tara)...'
+                        : 'Search Sanskrit word, transliteration, or meaning (e.g., बल, guru, रस)...'
+                    }
+                    aria-label={isBn ? 'Search Bengali words' : 'Search Sanskrit words'}
                     className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:bg-white focus:outline-none"
                   />
                 </div>
@@ -185,56 +245,113 @@ export function HomeScreen({
             <div className="space-y-4">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Featured Context Clue</span>
-                <span className="font-mono-tabular">Amarakosha 2.8.17</span>
+                <span className="font-mono-tabular">
+                  {isBn ? 'Curated Bengali · Core-1' : 'Amarakosha 2.8.17'}
+                </span>
               </div>
               <div className="space-y-2 border-y border-slate-200 py-4">
                 <div className="flex items-start justify-between gap-2">
-                  <p className="font-sa text-lg sm:text-xl font-medium text-slate-900">
-                    सैनिकानां{' '}
-                    <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
-                      बलं
-                    </span>{' '}
-                    विशालम् अस्ति।
-                  </p>
+                  {isBn ? (
+                    <p className="font-bn text-lg sm:text-xl font-medium text-slate-900">
+                      নতুন বিদ্যালয়টি স্থাপনের জন্য বিপুল{' '}
+                      <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
+                        অর্থের
+                      </span>{' '}
+                      প্রয়োজন হয়েছিল।
+                    </p>
+                  ) : (
+                    <p className="font-sa text-lg sm:text-xl font-medium text-slate-900">
+                      सैनिकानां{' '}
+                      <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
+                        बलं
+                      </span>{' '}
+                      विशालम् अस्ति।
+                    </p>
+                  )}
                   <div className="flex items-center gap-1.5 shrink-0">
                     <PronounceButton
-                      speechKey="home-featured-word"
-                      text="बलम्"
-                      transliteration="balam"
-                      label="Listen बलम्"
+                      speechKey={`home-featured-word-${language}`}
+                      language={language}
+                      text={isBn ? 'অর্থ' : 'बलम्'}
+                      transliteration={isBn ? 'artha' : 'balam'}
+                      label={isBn ? 'Listen অর্থ' : 'Listen बलम्'}
                       size="sm"
                       variant="primary"
                     />
                     <PronounceButton
-                      speechKey="home-featured-sent"
-                      text="सैनिकानां बलं विशालम् अस्ति।"
+                      speechKey={`home-featured-sent-${language}`}
+                      language={language}
+                      text={
+                        isBn
+                          ? 'নতুন বিদ্যালয়টি স্থাপনের জন্য বিপুল অর্থের প্রয়োজন হয়েছিল।'
+                          : 'सैनिकानां बलं विशालम् अस्ति।'
+                      }
                       size="sm"
                       variant="subtle"
                     />
                   </div>
                 </div>
-                <p className="text-sm text-slate-600">The soldiers&apos; army is large.</p>
-              </div>
-              <div className="space-y-1.5 text-sm text-slate-700">
-                <p className="font-medium text-slate-900">Why &ldquo;Army / military force&rdquo;?</p>
-                <p className="text-slate-600 leading-relaxed">
-                  The genitive plural <span className="font-sa font-medium">सैनिकानां</span> (of the
-                  soldiers) and scale adjective <span className="font-sa font-medium">विशालम्</span>{' '}
-                  (vast) narrow <span className="font-sa font-medium">बलम्</span> from physical
-                  strength or crow to a military force.
+                <p className="text-sm text-slate-600">
+                  {isBn
+                    ? 'A large amount of money was needed to establish the new school.'
+                    : "The soldiers' army is large."}
                 </p>
               </div>
+              {isBn ? (
+                <div className="space-y-1.5 text-sm text-slate-700">
+                  <p className="font-medium text-slate-900">
+                    Why &ldquo;Wealth / money (টাকা-পয়সা)&rdquo;?
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    The phrase{' '}
+                    <span className="font-bn font-medium">বিদ্যালয়টি স্থাপনের জন্য</span> (for
+                    establishing the school) and quantifier{' '}
+                    <span className="font-bn font-medium">বিপুল ... প্রয়োজন</span> (huge need)
+                    narrow <span className="font-bn font-medium">অর্থ</span> from lexical meaning
+                    or purpose to financial capital.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5 text-sm text-slate-700">
+                  <p className="font-medium text-slate-900">Why &ldquo;Army / military force&rdquo;?</p>
+                  <p className="text-slate-600 leading-relaxed">
+                    The genitive plural <span className="font-sa font-medium">सैनिकानां</span> (of the
+                    soldiers) and scale adjective <span className="font-sa font-medium">विशालम्</span>{' '}
+                    (vast) narrow <span className="font-sa font-medium">बलम्</span> from physical
+                    strength or crow to a military force.
+                  </p>
+                </div>
+              )}
             </div>
-            <div className="mt-5 flex items-center justify-between pt-3 border-t border-slate-200">
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-200">
               <button
                 type="button"
-                onClick={() => onStartQuiz({ mode: 'demo10', startMcqId: 'Q001' })}
+                onClick={() => onStartQuiz({ mode: 'demo10', startMcqId: demoMcqId })}
                 className="inline-flex min-h-[40px] items-center text-sm font-semibold text-[#B45309] hover:underline cursor-pointer"
               >
                 Try Demo Question →
               </button>
-              <span className="text-xs text-slate-500 font-mono-tabular">Q001 / {verifiedMcqs.length}</span>
+              <div className="flex items-center gap-2.5">
+                {featuredMcq && (
+                  <button
+                    type="button"
+                    onClick={() => setFeaturedCorrectionMcq(featuredMcq)}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF] cursor-pointer"
+                  >
+                    <Edit3 className="h-3 w-3" />
+                    Correct Sentence
+                  </button>
+                )}
+                <span className="text-xs text-slate-500 font-mono-tabular">
+                  {demoMcqId} / {verifiedMcqs.length}
+                </span>
+              </div>
             </div>
+            {correctionNotice && (
+              <p className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-900">
+                {correctionNotice}
+              </p>
+            )}
           </div>
         </div>
       </section>
@@ -284,7 +401,7 @@ export function HomeScreen({
               How to Use Sandarbha
             </h2>
             <p className="text-xs text-slate-500">
-              Quick 4-step guide to learning Sanskrit words through sentence context
+              Quick 4-step guide to learning {isBn ? 'Bengali' : 'Sanskrit'} words through sentence context
             </p>
           </div>
           <button
@@ -312,8 +429,9 @@ export function HomeScreen({
             <div className="space-y-1">
               <p className="text-xs font-semibold text-[#1E40AF]">01. Explore &amp; Listen</p>
               <p className="text-xs leading-relaxed text-slate-600">
-                Search any Devanagari or IAST headword, listen in Indic accent, and compare
-                Amarakosha and Sanskrit WordNet senses.
+                {isBn
+                  ? 'Search any Bengali or Romanized headword, listen in Bengali pronunciation, and compare Bengali WordNet and curated senses.'
+                  : 'Search any Devanagari or IAST headword, listen in Indic accent, and compare Amarakosha and Sanskrit WordNet senses.'}
               </p>
             </div>
             <div className="space-y-1">
@@ -362,7 +480,9 @@ export function HomeScreen({
                 Explore Words
               </h3>
               <p className="text-sm leading-relaxed text-slate-600">
-                Discover multiple meanings and verified citations from Amarakosha and Sanskrit WordNet.
+                {isBn
+                  ? 'Discover multiple meanings and verified citations from Bengali WordNet and Curated Bengali lexicon.'
+                  : 'Discover multiple meanings and verified citations from Amarakosha and Sanskrit WordNet.'}
               </p>
             </div>
             <span className="mt-4 text-xs font-medium text-[#1E40AF]">Open Word Explorer →</span>
@@ -450,7 +570,9 @@ export function HomeScreen({
                 className="rounded-lg border border-slate-200 bg-white p-3.5 text-left hover:border-[#1E40AF] transition-colors cursor-pointer"
               >
                 <div className="flex items-baseline justify-between">
-                  <span className="font-sa text-lg font-semibold text-slate-900">{w.word}</span>
+                  <span className={`${scriptFont} text-lg font-semibold text-slate-900`}>
+                    {w.word}
+                  </span>
                   <span className="font-mono-tabular text-[11px] text-slate-400">{w.word_id}</span>
                 </div>
                 <p className="text-xs text-slate-500 truncate">{w.transliteration}</p>
@@ -462,6 +584,21 @@ export function HomeScreen({
           })}
         </div>
       </section>
+
+      {featuredCorrectionMcq && (
+        <WordCorrectionModal
+          key={`${language}-${featuredCorrectionMcq.mcq_id}`}
+          mcq={featuredCorrectionMcq}
+          language={language}
+          initialScope="sentence_mcq"
+          onClose={() => setFeaturedCorrectionMcq(null)}
+          onSubmitted={(record) => {
+            setCorrectionNotice(
+              `Correction submitted for ${record.mcq_id || record.entry_id}. Admin notified for review.`
+            );
+          }}
+        />
+      )}
     </div>
   );
 }

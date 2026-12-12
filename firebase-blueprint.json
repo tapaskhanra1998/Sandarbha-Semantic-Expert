@@ -254,6 +254,10 @@
           "type": "string",
           "enum": ["meaning", "sentence_mcq"]
         },
+        "correctionScope": {
+          "type": "string",
+          "enum": ["headword", "meaning", "example_sentence", "sentence_mcq"]
+        },
         "word_id": {
           "type": "string",
           "minLength": 1,
@@ -310,6 +314,7 @@
         },
         "adminComment": { "type": "string", "maxLength": 500 },
         "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
         "reviewedByEmail": { "type": "string", "maxLength": 254 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

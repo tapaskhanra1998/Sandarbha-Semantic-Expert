@@ -2,9 +2,10 @@
 
 @layer base {
   :root {
-    --font-display: "Fraunces", "Noto Serif Devanagari", Georgia, serif;
-    --font-sans: "DM Sans", "Noto Serif Devanagari", system-ui, -apple-system, sans-serif;
+    --font-display: "Fraunces", "Noto Serif Devanagari", "Noto Serif Bengali", Georgia, serif;
+    --font-sans: "DM Sans", "Noto Serif Devanagari", "Noto Serif Bengali", system-ui, -apple-system, sans-serif;
     --font-sa: "Noto Serif Devanagari", "Fraunces", serif;
+    --font-bn: "Noto Serif Bengali", "Fraunces", serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -22,6 +23,11 @@
   .font-sa {
     font-family: var(--font-sa);
     line-height: 1.7;
+  }
+
+  .font-bn {
+    font-family: var(--font-bn);
+    line-height: 1.75;
   }
 
   .font-mono-tabular {

@@ -1,12 +1,22 @@
+import type { CorpusLanguage } from '../types/app.js';
+
 interface SentenceHighlightProps {
   sentence: string;
   target: string;
   className?: string;
+  language?: CorpusLanguage;
 }
 
-export function SentenceHighlight({ sentence, target, className = '' }: SentenceHighlightProps) {
+export function SentenceHighlight({
+  sentence,
+  target,
+  className = '',
+  language = 'sa',
+}: SentenceHighlightProps) {
+  const scriptFont = language === 'bn' ? 'font-bn' : 'font-sa';
+
   if (!target) {
-    return <span className={`font-sa ${className}`}>{sentence}</span>;
+    return <span className={`${scriptFont} ${className}`}>{sentence}</span>;
   }
 
   const idx = sentence.indexOf(target);
@@ -15,12 +25,12 @@ export function SentenceHighlight({ sentence, target, className = '' }: Sentence
     const stem = target.slice(0, Math.max(2, target.length - 1));
     const stemIdx = sentence.indexOf(stem);
     if (stemIdx === -1) {
-      return <span className={`font-sa ${className}`}>{sentence}</span>;
+      return <span className={`${scriptFont} ${className}`}>{sentence}</span>;
     }
     const endIdx = sentence.indexOf(' ', stemIdx);
     const tokenEnd = endIdx === -1 ? sentence.length : endIdx;
     return (
-      <span className={`font-sa ${className}`}>
+      <span className={`${scriptFont} ${className}`}>
         {sentence.slice(0, stemIdx)}
         <mark className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A] underline decoration-[#1E40AF]/45 underline-offset-4">
           {sentence.slice(stemIdx, tokenEnd)}
@@ -31,7 +41,7 @@ export function SentenceHighlight({ sentence, target, className = '' }: Sentence
   }
 
   return (
-    <span className={`font-sa ${className}`}>
+    <span className={`${scriptFont} ${className}`}>
       {sentence.slice(0, idx)}
       <mark className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A] underline decoration-[#1E40AF]/45 underline-offset-4">
         {sentence.slice(idx, idx + target.length)}
@@ -40,3 +50,4 @@ export function SentenceHighlight({ sentence, target, className = '' }: Sentence
     </span>
   );
 }
+

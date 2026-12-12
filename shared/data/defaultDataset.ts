@@ -122,7 +122,8 @@ export function applyVerificationStatusUpdate(
   targetId: string,
   status: VerificationStatus,
   comment?: string,
-  reviewerName?: string
+  reviewerName?: string,
+  updatedAt?: string
 ): EditorialDataset {
   const next: EditorialDataset = {
     ...ds,
@@ -141,6 +142,7 @@ export function applyVerificationStatusUpdate(
     );
   }
 
+  const effectiveTimestamp = updatedAt || new Date().toISOString();
   const existingIdx = next.reviews.findIndex(
     (r) => r.target_type === targetType && r.target_id === targetId
   );
@@ -151,7 +153,7 @@ export function applyVerificationStatusUpdate(
       verification_status: status,
       reviewer: reviewerName || existing.reviewer || 'Admin Reviewer',
       comment: comment !== undefined ? comment : existing.comment,
-      updated_at: new Date().toISOString(),
+      updated_at: effectiveTimestamp,
     };
   } else {
     next.reviews.unshift({
@@ -161,7 +163,7 @@ export function applyVerificationStatusUpdate(
       verification_status: status,
       reviewer: reviewerName || 'Admin Reviewer',
       comment: comment ?? `Status updated to ${status}.`,
-      updated_at: new Date().toISOString(),
+      updated_at: effectiveTimestamp,
     });
   }
 
@@ -348,6 +350,7 @@ export interface EditorialOverrideRecord {
   payloadJson?: string;
   updatedBy?: string;
   reviewerEmail?: string;
+  updatedAt?: string;
 }
 
 export function sanitizeOverrideDocId(raw: string): string {
@@ -407,7 +410,8 @@ export function applyEditorialOverrides(
       ov.targetId,
       ov.status,
       ov.comment,
-      ov.reviewerEmail || ov.updatedBy
+      ov.reviewerEmail || ov.updatedBy,
+      ov.updatedAt
     );
   }
 

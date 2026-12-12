@@ -10,22 +10,30 @@ import {
   Menu,
   X,
 } from 'lucide-react';
-import type { ScreenId } from '../types/app.js';
+import type { CorpusLanguage, ScreenId } from '../types/app.js';
 import { useAuth } from '../contexts/AuthContext.js';
 
 interface NavbarProps {
   activeScreen: ScreenId;
+  language: CorpusLanguage;
   onNavigate: (screen: ScreenId) => void;
+  onSwitchLanguage: (lang: CorpusLanguage) => void;
   pendingCorrectionsCount?: number;
 }
 
 export function Navbar({
   activeScreen,
+  language,
   onNavigate,
+  onSwitchLanguage,
   pendingCorrectionsCount = 0,
 }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user, isAdmin, signingIn, signInWithGoogle, signOutUser } = useAuth();
+  const isBn = language === 'bn';
+  const targetLang: CorpusLanguage = isBn ? 'sa' : 'bn';
+  const targetHref = isBn ? '/' : '/bengali';
+  const targetSwitchLabel = isBn ? 'संस्कृतम् Edition' : 'বাংলা Edition';
 
   const navItems: { id: ScreenId; label: string }[] = [
     { id: 'explorer', label: 'Explore Words' },
@@ -63,7 +71,12 @@ export function Navbar({
             onClick={() => handleNav('home')}
             className="font-display text-lg font-semibold tracking-tight text-slate-900 whitespace-nowrap shrink-0 hover:text-[#1E40AF] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] cursor-pointer min-h-[40px] inline-flex items-center"
           >
-            Sandarbha <span className="font-sa font-normal text-slate-500 ml-1">· सन्दर्भः</span>
+            Sandarbha{' '}
+            {isBn ? (
+              <span className="font-bn font-normal text-slate-500 ml-1">· সন্দর্ভ</span>
+            ) : (
+              <span className="font-sa font-normal text-slate-500 ml-1">· सन्दर्भः</span>
+            )}
           </button>
 
           {/* Zone 2: 4-5 concise single-line navigation links (Dataset Admin visible ONLY to admin) */}
@@ -117,6 +130,19 @@ export function Navbar({
                 </button>
               );
             })}
+            <a
+              href={targetHref}
+              onClick={(e) => {
+                e.preventDefault();
+                setMobileOpen(false);
+                onSwitchLanguage(targetLang);
+              }}
+              className={`whitespace-nowrap shrink-0 py-1 border-b-2 border-transparent text-slate-600 hover:text-[#1E40AF] hover:border-slate-300 transition-colors ${
+                isBn ? 'font-sa text-xs font-medium' : 'font-bn text-xs font-medium'
+              }`}
+            >
+              {targetSwitchLabel}
+            </a>
           </nav>
 
           {/* Zone 3: Single Primary Account Action + Mobile Menu Trigger */}
@@ -193,6 +219,20 @@ export function Navbar({
                   )}
                 </button>
               ))}
+              <a
+                href={targetHref}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setMobileOpen(false);
+                  onSwitchLanguage(targetLang);
+                }}
+                className="min-h-[44px] rounded-lg px-3.5 py-2 text-left text-sm font-medium text-[#1E40AF] hover:bg-slate-50 flex items-center justify-between border border-slate-200 mt-1"
+              >
+                <span className={isBn ? 'font-sa' : 'font-bn'}>
+                  Switch to {targetSwitchLabel}
+                </span>
+                <span className="text-xs text-slate-500 font-mono-tabular">{targetHref}</span>
+              </a>
 
               <div className="mt-2 border-t border-slate-200 pt-2.5 sm:hidden">
                 {!user ? (

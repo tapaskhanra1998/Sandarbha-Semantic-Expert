@@ -52,6 +52,8 @@ import type {
   WordCorrectionRecord,
   WordCorrectionStatus,
 } from '../../shared/types.js';
+import { isBengaliText } from '../../shared/bengali.js';
+import type { CorpusLanguage } from '../types/app.js';
 import { db, handleFirestoreError, OperationType } from '../firebase.js';
 import { useAuth } from '../contexts/AuthContext.js';
 import { formatShortDateTime, parseWordCorrectionDoc } from '../utils/corrections.js';
@@ -67,13 +69,21 @@ export type SheetTab =
   | 'Explanations';
 
 interface DatasetAdminScreenProps {
-  dataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
-  onRefreshDataset: (next: EditorialDataset & { hydratedMcqs: HydratedMcq[] }) => void;
+  language?: CorpusLanguage;
+  sanskritDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
+  bengaliDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
+  onRefreshDataset: (
+    lang: CorpusLanguage,
+    next: EditorialDataset & { hydratedMcqs: HydratedMcq[] }
+  ) => void;
   initialTab?: SheetTab;
 }
 
 const SAMPLE_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
 Q103,W007,शास्त्र,śāstra,शास्त्रम्,सङ्गीतशास्त्रं सप्तस्वराणां नियमं वर्णयति।,Musicology describes the rules of the seven musical notes.,Branch of systematic science/art,Iron sword,Tax,Gambling die,0,Foundational,Sanskrit WordNet,6421,सङ्गीत- … सप्तस्वराणां नियमम्,music + rules of seven notes,Compound सङ्गीतशास्त्रम् denoting a systematic discipline.,Combined with सङ्गीत (music) and rules of the seven notes it denotes the discipline of musicology.,pending`;
+
+const SAMPLE_BENGALI_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
+BQ011,BW001,অর্থ,artha,অর্থ,শব্দটির সঠিক অর্থ অভিধান দেখে বুঝে নাও।,Look up the dictionary to understand the exact meaning of the word.,Lexical meaning / sense,Money / wealth,Purpose / aim,Half part,0,Foundational,Curated Bengali,Core-Lexicon-11,শব্দটির সঠিক … অভিধান দেখে,exact ... look up dictionary,Phrase "শব্দটির ... অর্থ অভিধান দেখে" refers to lexical sense.,Combined with শব্দটির (of the word) and অভিধান (dictionary) it denotes lexical meaning.,pending`;
 
 interface SavedSnapshotMeta {
   snapshot_id: string;
@@ -127,17 +137,194 @@ function buildDraftFromCorrection(c: WordCorrectionRecord): CorrectionDraft {
   };
 }
 
+function captureFirestoreError(
+  err: unknown,
+  op: OperationType,
+  path: string
+): string {
+  try {
+    handleFirestoreError(err, op, path);
+  } catch (structuredErr) {
+    if (structuredErr instanceof Error) {
+      try {
+        const parsed = JSON.parse(structuredErr.message) as { error?: string };
+        if (parsed?.error) return parsed.error;
+      } catch {
+        // Not JSON
+      }
+      return structuredErr.message;
+    }
+  }
+  return err instanceof Error ? err.message : 'Firestore operation failed.';
+}
+
+function isSentenceCorrection(c: WordCorrectionRecord): boolean {
+  if (c.targetType === 'sentence_mcq') return true;
+  if (c.correctionScope === 'example_sentence' || c.correctionScope === 'sentence_mcq') {
+    return true;
+  }
+  return (
+    c.suggestedExampleSa.trim() !== c.originalExampleSa.trim() &&
+    c.suggestedHeadword.trim() === c.originalHeadword.trim() &&
+    c.suggestedMeaningEn.trim() === c.originalMeaningEn.trim()
+  );
+}
+
+function getCorrectionScopeBadge(c: WordCorrectionRecord): {
+  label: string;
+  className: string;
+} {
+  if (c.targetType === 'sentence_mcq') {
+    return { label: 'Example Sentence / MCQ', className: 'bg-indigo-100 text-indigo-900' };
+  }
+  if (
+    c.correctionScope === 'example_sentence' ||
+    (c.suggestedExampleSa.trim() !== c.originalExampleSa.trim() &&
+      c.suggestedHeadword.trim() === c.originalHeadword.trim() &&
+      c.suggestedMeaningEn.trim() === c.originalMeaningEn.trim())
+  ) {
+    return { label: 'Example Sentence', className: 'bg-indigo-100 text-indigo-900' };
+  }
+  if (c.correctionScope === 'headword') {
+    return { label: 'Headword', className: 'bg-blue-100 text-[#1E40AF]' };
+  }
+  return { label: 'Word / Meaning Entry', className: 'bg-slate-100 text-slate-700' };
+}
+
+function isBengaliCorrection(c: WordCorrectionRecord): boolean {
+  if (c.word_id.startsWith('BW') || (c.mcq_id ?? '').startsWith('BQ')) return true;
+  if (c.sourceName === 'Curated Bengali' || c.sourceName === 'Bengali WordNet') return true;
+  return (
+    isBengaliText(c.word) ||
+    isBengaliText(c.originalHeadword) ||
+    isBengaliText(c.suggestedExampleSa) ||
+    isBengaliText(c.originalExampleSa)
+  );
+}
+
+interface CorrectionDiffField {
+  label: string;
+  before: string;
+  after: string;
+  isScript?: boolean;
+}
+
+function getCorrectionDiffs(c: WordCorrectionRecord): CorrectionDiffField[] {
+  const isBn = isBengaliCorrection(c);
+  const langLabel = isBn ? 'Bengali' : 'Sanskrit';
+  const diffs: CorrectionDiffField[] = [];
+  if (c.targetType === 'sentence_mcq') {
+    const origTarget = c.originalTargetWord || c.originalHeadword;
+    const nextTarget = c.suggestedTargetWord || c.suggestedHeadword;
+    if (origTarget !== nextTarget) {
+      diffs.push({ label: 'Target Word', before: origTarget, after: nextTarget, isScript: true });
+    }
+    if (c.originalExampleSa !== c.suggestedExampleSa) {
+      diffs.push({
+        label: `${langLabel} Example Sentence`,
+        before: c.originalExampleSa || '—',
+        after: c.suggestedExampleSa || '—',
+        isScript: true,
+      });
+    }
+    if ((c.originalTranslationEn ?? '') !== (c.suggestedTranslationEn ?? '')) {
+      diffs.push({
+        label: 'English Translation',
+        before: c.originalTranslationEn || '—',
+        after: c.suggestedTranslationEn || '—',
+      });
+    }
+    if (c.originalMeaningEn !== c.suggestedMeaningEn) {
+      diffs.push({
+        label: 'Contextual Meaning',
+        before: c.originalMeaningEn || '—',
+        after: c.suggestedMeaningEn || '—',
+      });
+    }
+    const origClue = c.originalContextClueSa ?? c.originalMeaningSa;
+    const nextClue = c.suggestedContextClueSa ?? c.suggestedMeaningSa;
+    if (origClue !== nextClue) {
+      diffs.push({
+        label: `Context Clue (${langLabel})`,
+        before: origClue || '—',
+        after: nextClue || '—',
+        isScript: true,
+      });
+    }
+    if ((c.originalGrammaticalClue ?? '') !== (c.suggestedGrammaticalClue ?? '')) {
+      diffs.push({
+        label: 'Grammatical Clue',
+        before: c.originalGrammaticalClue || '—',
+        after: c.suggestedGrammaticalClue || '—',
+      });
+    }
+    if ((c.originalWhyCorrect ?? '') !== (c.suggestedWhyCorrect ?? '')) {
+      diffs.push({
+        label: 'Why Correct Explanation',
+        before: c.originalWhyCorrect || '—',
+        after: c.suggestedWhyCorrect || '—',
+      });
+    }
+    return diffs;
+  }
+
+  if (c.originalHeadword !== c.suggestedHeadword) {
+    diffs.push({
+      label: 'Headword',
+      before: c.originalHeadword || '—',
+      after: c.suggestedHeadword || '—',
+      isScript: true,
+    });
+  }
+  if (c.originalMeaningEn !== c.suggestedMeaningEn) {
+    diffs.push({
+      label: 'English Meaning',
+      before: c.originalMeaningEn || '—',
+      after: c.suggestedMeaningEn || '—',
+    });
+  }
+  if (c.originalMeaningSa !== c.suggestedMeaningSa) {
+    diffs.push({
+      label: `${langLabel} Gloss`,
+      before: c.originalMeaningSa || '—',
+      after: c.suggestedMeaningSa || '—',
+      isScript: true,
+    });
+  }
+  if (c.originalExampleSa !== c.suggestedExampleSa) {
+    diffs.push({
+      label: `Example ${langLabel} Sentence`,
+      before: c.originalExampleSa || '—',
+      after: c.suggestedExampleSa || '—',
+      isScript: true,
+    });
+  }
+  return diffs;
+}
+
 export function DatasetAdminScreen({
-  dataset,
+  language = 'sa',
+  sanskritDataset,
+  bengaliDataset,
   onRefreshDataset,
-  initialTab = 'Review',
+  initialTab = 'Corrections',
 }: DatasetAdminScreenProps) {
   const { user } = useAuth();
+  const [adminLanguage, setAdminLanguage] = useState<CorpusLanguage>(language);
+  const dataset = adminLanguage === 'bn' ? bengaliDataset : sanskritDataset;
+  const isBnCorpus = adminLanguage === 'bn';
+  const scriptFont = isBnCorpus ? 'font-bn' : 'font-sa';
+  const langLabel = isBnCorpus ? 'Bengali' : 'Sanskrit';
+
   const [activeSheet, setActiveSheet] = useState<SheetTab>(initialTab);
   const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('pending');
   const [correctionFilter, setCorrectionFilter] = useState<
     'pending' | 'accepted' | 'rejected' | 'all'
   >('pending');
+  const [correctionTargetFilter, setCorrectionTargetFilter] = useState<
+    'all' | 'word_meaning' | 'sentence'
+  >('all');
+  const [auditFilter, setAuditFilter] = useState<'all' | 'corrections' | 'editorial'>('all');
   const [sheetSearch, setSheetSearch] = useState('');
   const [rowLimit, setRowLimit] = useState(40);
   const [sheetUrl, setSheetUrl] = useState('');
@@ -154,6 +341,10 @@ export function DatasetAdminScreen({
   const [correctionBusyId, setCorrectionBusyId] = useState<string | null>(null);
 
   useEffect(() => {
+    setAdminLanguage(language);
+  }, [language]);
+
+  useEffect(() => {
     if (initialTab) {
       setActiveSheet(initialTab);
     }
@@ -167,15 +358,34 @@ export function DatasetAdminScreen({
     };
   };
 
+  const pendingSaCorrections = useMemo(
+    () => corrections.filter((c) => !isBengaliCorrection(c) && c.status === 'pending').length,
+    [corrections]
+  );
+  const pendingBnCorrections = useMemo(
+    () => corrections.filter((c) => isBengaliCorrection(c) && c.status === 'pending').length,
+    [corrections]
+  );
+  const corpusCorrections = useMemo(
+    () =>
+      corrections.filter((c) =>
+        isBnCorpus ? isBengaliCorrection(c) : !isBengaliCorrection(c)
+      ),
+    [corrections, isBnCorpus]
+  );
+
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
   const pendingMcqCount = dataset.mcqs.filter((q) => q.verification_status !== 'verified').length;
   const pendingMeaningCount = dataset.meanings.filter(
     (m) => m.verification_status !== 'verified'
   ).length;
   const pendingReviewCount = pendingMcqCount + pendingMeaningCount;
-  const pendingCorrectionsCount = corrections.filter((c) => c.status === 'pending').length;
+  const pendingCorrectionsCount = corpusCorrections.filter((c) => c.status === 'pending').length;
 
-  const manifest = useMemo(() => buildAdminDatasetManifest(dataset), [dataset]);
+  const manifest = useMemo(
+    () => buildAdminDatasetManifest(dataset, adminLanguage),
+    [dataset, adminLanguage]
+  );
 
   useEffect(() => {
     if (!user?.emailVerified) return;
@@ -212,7 +422,8 @@ export function DatasetAdminScreen({
         });
       },
       (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'word_corrections');
+        const msg = captureFirestoreError(err, OperationType.LIST, 'word_corrections');
+        setErrorMessage(`Could not load user corrections from Firestore: ${msg}`);
       }
     );
 
@@ -253,7 +464,9 @@ export function DatasetAdminScreen({
 
       try {
         const headers = await getAuthHeaders();
-        const resp = await fetch('/api/dataset/export?file=manifest', { headers });
+        const resp = await fetch(`/api/dataset/export?lang=${adminLanguage}&file=manifest`, {
+          headers,
+        });
         if (resp.ok && active) {
           const data = (await resp.json()) as { savedToDisk?: boolean };
           if (typeof data.savedToDisk === 'boolean') {
@@ -269,14 +482,14 @@ export function DatasetAdminScreen({
     return () => {
       active = false;
     };
-  }, [user]);
+  }, [user, adminLanguage]);
 
   const saveProcessedSnapshot = async (targetDataset: EditorialDataset, note: string) => {
     if (!user || !user.email) return;
     setSavingSnapshot(true);
     try {
-      const m = buildAdminDatasetManifest(targetDataset);
-      const snapshotId = `SNAP_${Date.now()}`;
+      const m = buildAdminDatasetManifest(targetDataset, adminLanguage);
+      const snapshotId = `${isBnCorpus ? 'SNAP_BN_' : 'SNAP_'}${Date.now()}`;
       const record = {
         snapshot_id: snapshotId,
         wordsCount: m.wordsCount,
@@ -289,7 +502,7 @@ export function DatasetAdminScreen({
         customMeaningsCount: m.customMeaningsCount,
         savedByUid: user.uid,
         savedByEmail: user.email,
-        note: note.slice(0, 300),
+        note: `[${langLabel}] ${note}`.slice(0, 300),
         createdAt: serverTimestamp(),
       };
 
@@ -306,7 +519,7 @@ export function DatasetAdminScreen({
             wordnetMeaningsCount: m.wordnetMeaningsCount,
             customMeaningsCount: m.customMeaningsCount,
             savedByEmail: user.email ?? '',
-            note,
+            note: record.note,
           },
           ...prev,
         ]);
@@ -316,7 +529,11 @@ export function DatasetAdminScreen({
 
       try {
         const headers = await getAuthHeaders();
-        const resp = await fetch('/api/dataset/snapshot', { method: 'POST', headers });
+        const resp = await fetch(`/api/dataset/snapshot?lang=${adminLanguage}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ lang: adminLanguage }),
+        });
         if (resp.ok) {
           const data = (await resp.json()) as { savedToDisk?: boolean };
           setServerArchiveSaved(Boolean(data.savedToDisk));
@@ -326,7 +543,7 @@ export function DatasetAdminScreen({
       }
 
       setStatusMessage(
-        `Saved processed dataset snapshot (${m.wordsCount.toLocaleString()} words, ${m.meaningsCount.toLocaleString()} meanings, ${m.mcqsCount.toLocaleString()} MCQs) for admin access.`
+        `Saved processed ${langLabel} dataset snapshot (${m.wordsCount.toLocaleString()} words, ${m.meaningsCount.toLocaleString()} meanings, ${m.mcqsCount.toLocaleString()} MCQs) for admin access.`
       );
       setErrorMessage(null);
     } catch (err) {
@@ -371,7 +588,7 @@ export function DatasetAdminScreen({
       const resp = await fetch('/api/dataset/import', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ csvText, sheetUrl }),
+        body: JSON.stringify({ csvText, sheetUrl, lang: adminLanguage }),
       });
       const contentType = resp.headers.get('content-type') || '';
       if (contentType.includes('application/json')) {
@@ -486,6 +703,7 @@ export function DatasetAdminScreen({
           method: 'POST',
           headers,
           body: JSON.stringify({
+            lang: adminLanguage,
             meanings: validation.previewMeanings,
             mcqs: validation.previewMcqs,
           }),
@@ -498,7 +716,7 @@ export function DatasetAdminScreen({
         meanings: validation.previewMeanings,
         mcqs: validation.previewMcqs,
       });
-      onRefreshDataset({
+      onRefreshDataset(adminLanguage, {
         ...merged,
         hydratedMcqs: computeHydratedMcqs(merged, false),
       });
@@ -551,7 +769,7 @@ export function DatasetAdminScreen({
         await fetch('/api/dataset/review', {
           method: 'PATCH',
           headers,
-          body: JSON.stringify({ targetType, targetId, status }),
+          body: JSON.stringify({ lang: adminLanguage, targetType, targetId, status }),
         });
       } catch {
         // Optional server mirror
@@ -565,7 +783,7 @@ export function DatasetAdminScreen({
         comment,
         user.email
       );
-      onRefreshDataset({
+      onRefreshDataset(adminLanguage, {
         ...updated,
         hydratedMcqs: computeHydratedMcqs(updated, false),
       });
@@ -668,12 +886,13 @@ export function DatasetAdminScreen({
       setCorrectionBusyId(c.correction_id);
       setErrorMessage(null);
       setStatusMessage(null);
+      const reviewerName = (user.displayName || reviewerEmail.split('@')[0] || 'Admin').slice(0, 120);
 
       try {
         const overrideId = sanitizeOverrideDocId(`mcq_entry__${updatedMcq.mcq_id}`);
         const reviewNote =
           adminComment ||
-          `${edited ? 'Edited & accepted' : 'Accepted'} sentence correction from ${c.submittedByEmail}.`;
+          `${edited ? 'Edited & accepted' : 'Accepted'} sentence correction from ${c.submittedByName} (${c.submittedByEmail}).`;
         const batch = writeBatch(db);
         batch.update(doc(db, 'word_corrections', c.correction_id), {
           suggestedHeadword: finalTargetWord,
@@ -688,6 +907,7 @@ export function DatasetAdminScreen({
           status: nextStatus,
           adminComment,
           reviewedByUid: user.uid,
+          reviewedByName: reviewerName,
           reviewedByEmail: reviewerEmail,
           updatedAt: serverTimestamp(),
         });
@@ -715,7 +935,7 @@ export function DatasetAdminScreen({
           await fetch('/api/dataset/publish', {
             method: 'POST',
             headers,
-            body: JSON.stringify({ meanings: [], mcqs: [updatedMcq] }),
+            body: JSON.stringify({ lang: adminLanguage, meanings: [], mcqs: [updatedMcq] }),
           });
         } catch {
           // Optional Express archive mirror
@@ -730,16 +950,16 @@ export function DatasetAdminScreen({
           reviewNote,
           reviewerEmail
         );
-        onRefreshDataset({
+        onRefreshDataset(adminLanguage, {
           ...withReview,
           hydratedMcqs: computeHydratedMcqs(withReview, false),
         });
 
         setStatusMessage(
-          `${edited ? 'Edited & accepted' : 'Accepted'} sentence correction for ${updatedMcq.mcq_id} ("${finalTargetWord}") as ${reviewerEmail}.`
+          `${edited ? 'Edited & accepted' : 'Accepted'} sentence correction for ${updatedMcq.mcq_id} ("${finalTargetWord}") as ${reviewerName} (${reviewerEmail}).`
         );
       } catch (err) {
-        setErrorMessage(err instanceof Error ? err.message : 'Failed to apply sentence correction.');
+        setErrorMessage(captureFirestoreError(err, OperationType.WRITE, `word_corrections/${c.correction_id}`));
       } finally {
         setCorrectionBusyId(null);
       }
@@ -798,12 +1018,13 @@ export function DatasetAdminScreen({
     setCorrectionBusyId(c.correction_id);
     setErrorMessage(null);
     setStatusMessage(null);
+    const reviewerName = (user.displayName || reviewerEmail.split('@')[0] || 'Admin').slice(0, 120);
 
     try {
       const overrideId = sanitizeOverrideDocId(`meaning_entry__${updatedMeaning.id}`);
       const reviewNote =
         adminComment ||
-        `${edited ? 'Edited & accepted' : 'Accepted'} word correction from ${c.submittedByEmail}.`;
+        `${edited ? 'Edited & accepted' : 'Accepted'} word correction from ${c.submittedByName} (${c.submittedByEmail}).`;
       const batch = writeBatch(db);
       batch.update(doc(db, 'word_corrections', c.correction_id), {
         suggestedHeadword: finalHeadword,
@@ -813,6 +1034,7 @@ export function DatasetAdminScreen({
         status: nextStatus,
         adminComment,
         reviewedByUid: user.uid,
+        reviewedByName: reviewerName,
         reviewedByEmail: reviewerEmail,
         updatedAt: serverTimestamp(),
       });
@@ -840,7 +1062,7 @@ export function DatasetAdminScreen({
         await fetch('/api/dataset/publish', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ meanings: [updatedMeaning], mcqs: [] }),
+          body: JSON.stringify({ lang: adminLanguage, meanings: [updatedMeaning], mcqs: [] }),
         });
       } catch {
         // Optional Express archive mirror
@@ -855,16 +1077,16 @@ export function DatasetAdminScreen({
         reviewNote,
         reviewerEmail
       );
-      onRefreshDataset({
+      onRefreshDataset(adminLanguage, {
         ...withReview,
         hydratedMcqs: computeHydratedMcqs(withReview, false),
       });
 
       setStatusMessage(
-        `${edited ? 'Edited & accepted' : 'Accepted'} correction for "${finalHeadword}" (${c.entry_id}) as ${reviewerEmail} and updated the live dictionary.`
+        `${edited ? 'Edited & accepted' : 'Accepted'} correction for "${finalHeadword}" (${c.entry_id}) as ${reviewerName} (${reviewerEmail}) and updated the live dictionary.`
       );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to apply correction.');
+      setErrorMessage(captureFirestoreError(err, OperationType.WRITE, `word_corrections/${c.correction_id}`));
     } finally {
       setCorrectionBusyId(null);
     }
@@ -874,6 +1096,8 @@ export function DatasetAdminScreen({
     if (!user || !user.email) return;
     const draft = correctionDrafts[c.correction_id];
     const adminComment = (draft?.adminComment ?? c.adminComment ?? '').trim().slice(0, 500);
+    const reviewerEmail = user.email.slice(0, 254);
+    const reviewerName = (user.displayName || reviewerEmail.split('@')[0] || 'Admin').slice(0, 120);
 
     setCorrectionBusyId(c.correction_id);
     setErrorMessage(null);
@@ -883,12 +1107,15 @@ export function DatasetAdminScreen({
         status: 'rejected',
         adminComment,
         reviewedByUid: user.uid,
-        reviewedByEmail: user.email,
+        reviewedByName: reviewerName,
+        reviewedByEmail: reviewerEmail,
         updatedAt: serverTimestamp(),
       });
-      setStatusMessage(`Rejected correction for "${c.word}" (${c.entry_id}) as ${user.email}.`);
+      setStatusMessage(`Rejected correction for "${c.word}" (${c.entry_id}) as ${reviewerName} (${reviewerEmail}).`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `word_corrections/${c.correction_id}`);
+      setErrorMessage(
+        captureFirestoreError(err, OperationType.UPDATE, `word_corrections/${c.correction_id}`)
+      );
     } finally {
       setCorrectionBusyId(null);
     }
@@ -903,14 +1130,16 @@ export function DatasetAdminScreen({
       await deleteDoc(doc(db, 'word_corrections', c.correction_id));
       setStatusMessage(`Deleted correction record ${c.correction_id}.`);
     } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `word_corrections/${c.correction_id}`);
+      setErrorMessage(
+        captureFirestoreError(err, OperationType.DELETE, `word_corrections/${c.correction_id}`)
+      );
     } finally {
       setCorrectionBusyId(null);
     }
   };
 
   const handleDownloadArchive = (key: ExportArchiveKey) => {
-    const file = generateExportFile(dataset, key);
+    const file = generateExportFile(dataset, key, adminLanguage);
     const blob = new Blob([file.content], { type: file.mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -931,8 +1160,36 @@ export function DatasetAdminScreen({
     return map;
   }, [dataset.reviews]);
 
+  const correctionCounts = useMemo(() => {
+    let pending = 0;
+    let accepted = 0;
+    let rejected = 0;
+    let pendingSentence = 0;
+    let pendingWord = 0;
+    for (const c of corpusCorrections) {
+      const sentenceLike = isSentenceCorrection(c);
+      if (c.status === 'pending') {
+        pending += 1;
+        if (sentenceLike) pendingSentence += 1;
+        else pendingWord += 1;
+      } else if (c.status === 'rejected') {
+        rejected += 1;
+      } else {
+        accepted += 1;
+      }
+    }
+    return {
+      pending,
+      accepted,
+      rejected,
+      all: corpusCorrections.length,
+      pendingSentence,
+      pendingWord,
+    };
+  }, [corpusCorrections]);
+
   const filteredCorrections = useMemo(() => {
-    return corrections.filter((c) => {
+    return corpusCorrections.filter((c) => {
       if (correctionFilter === 'pending' && c.status !== 'pending') return false;
       if (
         correctionFilter === 'accepted' &&
@@ -942,19 +1199,27 @@ export function DatasetAdminScreen({
         return false;
       }
       if (correctionFilter === 'rejected' && c.status !== 'rejected') return false;
+
+      const sentenceLike = isSentenceCorrection(c);
+      if (correctionTargetFilter === 'sentence' && !sentenceLike) return false;
+      if (correctionTargetFilter === 'word_meaning' && sentenceLike) return false;
+
       if (!searchLower) return true;
       return (
         c.word.includes(searchLower) ||
+        c.suggestedHeadword.includes(searchLower) ||
+        (c.suggestedTargetWord ?? '').includes(searchLower) ||
         c.entry_id.toLowerCase().includes(searchLower) ||
         c.submittedByEmail.toLowerCase().includes(searchLower) ||
         c.submittedByName.toLowerCase().includes(searchLower) ||
+        (c.reviewedByName ?? '').toLowerCase().includes(searchLower) ||
         (c.reviewedByEmail ?? '').toLowerCase().includes(searchLower) ||
         c.suggestedMeaningEn.toLowerCase().includes(searchLower) ||
         c.suggestedExampleSa.includes(searchLower) ||
         c.reason.toLowerCase().includes(searchLower)
       );
     });
-  }, [corrections, correctionFilter, searchLower]);
+  }, [corpusCorrections, correctionFilter, correctionTargetFilter, searchLower]);
 
   const unifiedReviewItems = useMemo(() => {
     const statusWeight = (st: VerificationStatus) =>
@@ -1017,24 +1282,147 @@ export function DatasetAdminScreen({
     return items;
   }, [dataset.hydratedMcqs, dataset.meanings, reviewByTargetKey, reviewFilter, searchLower]);
 
-  const filteredReviewsLog = useMemo(() => {
-    const rows = dataset.reviews.filter((r) => {
+  const auditLogRows = useMemo(() => {
+    type AuditRow = {
+      key: string;
+      kind: 'correction' | 'editorial';
+      typeLabel: string;
+      typeBadgeClass: string;
+      targetId: string;
+      word: string;
+      summary: string;
+      raisedByName: string;
+      raisedByDetail: string;
+      raisedAt?: string;
+      reviewedByName: string;
+      reviewedByDetail?: string;
+      reviewedAt?: string;
+      isPending: boolean;
+      statusLabel: string;
+      statusTone: 'pending' | 'accepted' | 'rejected';
+      note: string;
+      correctionRecord?: WordCorrectionRecord;
+    };
+
+    const rows: AuditRow[] = [];
+
+    if (auditFilter === 'all' || auditFilter === 'corrections') {
+      for (const c of corpusCorrections) {
+        const badge = getCorrectionScopeBadge(c);
+        const diffs = getCorrectionDiffs(c);
+        const diffFieldsSummary =
+          diffs.length > 0
+            ? diffs.map((d) => `${d.label}: "${d.before}" -> "${d.after}"`).join(' | ')
+            : c.suggestedExampleSa || c.suggestedMeaningEn;
+        rows.push({
+          key: `corr-${c.correction_id}`,
+          kind: 'correction',
+          typeLabel: badge.label,
+          typeBadgeClass: badge.className,
+          targetId: c.entry_id,
+          word: c.word,
+          summary: diffFieldsSummary,
+          raisedByName: c.submittedByName || c.submittedByEmail,
+          raisedByDetail: c.submittedByEmail,
+          raisedAt: c.createdAtIso,
+          reviewedByName:
+            c.status === 'pending'
+              ? 'Awaiting Admin'
+              : c.reviewedByName || c.reviewedByEmail || 'Admin',
+          reviewedByDetail: c.status === 'pending' ? undefined : c.reviewedByEmail,
+          reviewedAt: c.status === 'pending' ? undefined : c.updatedAtIso,
+          isPending: c.status === 'pending',
+          statusLabel:
+            c.status === 'pending'
+              ? 'Pending Review'
+              : c.status === 'rejected'
+              ? 'Rejected'
+              : c.status === 'edited_accepted'
+              ? 'Edited & Permitted'
+              : 'Permitted & Published',
+          statusTone:
+            c.status === 'pending'
+              ? 'pending'
+              : c.status === 'rejected'
+              ? 'rejected'
+              : 'accepted',
+          note: c.adminComment ? `Reason: ${c.reason} · Admin: ${c.adminComment}` : c.reason,
+          correctionRecord: c,
+        });
+      }
+    }
+
+    if (auditFilter === 'all' || auditFilter === 'editorial') {
+      const mcqWordMap = new Map(dataset.hydratedMcqs.map((q) => [q.mcq_id, q.word]));
+      const meaningWordMap = new Map(dataset.meanings.map((m) => [m.id, m.headword || m.word]));
+      for (const r of dataset.reviews) {
+        const w =
+          r.target_type === 'mcq'
+            ? mcqWordMap.get(r.target_id) ?? ''
+            : meaningWordMap.get(r.target_id) ?? '';
+        rows.push({
+          key: `rev-${r.review_id}-${r.target_id}`,
+          kind: 'editorial',
+          typeLabel: r.target_type === 'mcq' ? 'Dataset MCQ' : 'Dataset Meaning',
+          typeBadgeClass:
+            r.target_type === 'mcq' ? 'bg-slate-100 text-slate-700' : 'bg-slate-100 text-slate-700',
+          targetId: r.target_id,
+          word: w,
+          summary: r.comment,
+          raisedByName: 'Editorial / Curated Corpus',
+          raisedByDetail: r.review_id,
+          raisedAt: undefined,
+          reviewedByName: r.reviewer,
+          reviewedByDetail: undefined,
+          reviewedAt: r.updated_at,
+          isPending: r.verification_status !== 'verified',
+          statusLabel:
+            r.verification_status === 'verified'
+              ? 'Verified'
+              : r.verification_status === 'pending'
+              ? 'Pending'
+              : 'Needs Revision',
+          statusTone:
+            r.verification_status === 'verified'
+              ? 'accepted'
+              : r.verification_status === 'pending'
+              ? 'pending'
+              : 'rejected',
+          note: r.comment,
+        });
+      }
+    }
+
+    const filtered = rows.filter((row) => {
       if (!searchLower) return true;
       return (
-        r.review_id.toLowerCase().includes(searchLower) ||
-        r.target_id.toLowerCase().includes(searchLower) ||
-        r.reviewer.toLowerCase().includes(searchLower) ||
-        r.comment.toLowerCase().includes(searchLower) ||
-        r.verification_status.toLowerCase().includes(searchLower)
+        row.targetId.toLowerCase().includes(searchLower) ||
+        row.word.includes(searchLower) ||
+        row.summary.toLowerCase().includes(searchLower) ||
+        row.raisedByName.toLowerCase().includes(searchLower) ||
+        row.raisedByDetail.toLowerCase().includes(searchLower) ||
+        row.reviewedByName.toLowerCase().includes(searchLower) ||
+        (row.reviewedByDetail ?? '').toLowerCase().includes(searchLower) ||
+        row.note.toLowerCase().includes(searchLower) ||
+        row.statusLabel.toLowerCase().includes(searchLower)
       );
     });
-    return [...rows].sort((a, b) => {
-      const aPending = a.verification_status !== 'verified' ? 0 : 1;
-      const bPending = b.verification_status !== 'verified' ? 0 : 1;
-      if (aPending !== bPending) return aPending - bPending;
-      return b.updated_at.localeCompare(a.updated_at);
+
+    return filtered.sort((a, b) => {
+      if (a.isPending !== b.isPending) return a.isPending ? -1 : 1;
+      if (a.kind !== b.kind) return a.kind === 'correction' ? -1 : 1;
+      const aTime = a.reviewedAt || a.raisedAt || '';
+      const bTime = b.reviewedAt || b.raisedAt || '';
+      return bTime.localeCompare(aTime);
     });
-  }, [dataset.reviews, searchLower]);
+  }, [
+    auditFilter,
+    corpusCorrections,
+    dataset.hydratedMcqs,
+    dataset.meanings,
+    dataset.reviews,
+    searchLower,
+  ]);
 
   const filteredMcqs = useMemo(() => {
     return dataset.hydratedMcqs.filter((q) => {
@@ -1106,6 +1494,48 @@ export function DatasetAdminScreen({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setAdminLanguage('sa');
+                setValidation(null);
+                setRowLimit(40);
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                adminLanguage === 'sa'
+                  ? 'bg-white text-[#1E40AF] shadow-sm font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Sanskrit Corpus
+              {pendingSaCorrections > 0 && (
+                <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
+                  {pendingSaCorrections}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminLanguage('bn');
+                setValidation(null);
+                setRowLimit(40);
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                adminLanguage === 'bn'
+                  ? 'bg-white text-[#1E40AF] shadow-sm font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Bengali Corpus
+              {pendingBnCorrections > 0 && (
+                <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
+                  {pendingBnCorrections}
+                </span>
+              )}
+            </button>
+          </div>
           <button
             type="button"
             disabled={savingSnapshot}
@@ -1147,6 +1577,7 @@ export function DatasetAdminScreen({
           onClick={() => {
             setActiveSheet('Corrections');
             setCorrectionFilter('pending');
+            setCorrectionTargetFilter('all');
           }}
           className="rounded-lg border border-amber-200 bg-amber-50/50 p-4 text-left hover:border-amber-400 transition-colors cursor-pointer"
         >
@@ -1154,22 +1585,25 @@ export function DatasetAdminScreen({
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-amber-800">
             {pendingCorrectionsCount.toLocaleString()}
           </p>
-          <p className="mt-0.5 text-[11px] text-amber-800/80">Words &amp; example sentences →</p>
+          <p className="mt-0.5 text-[11px] text-amber-800/80">
+            {correctionCounts.pendingWord} word/meaning · {correctionCounts.pendingSentence}{' '}
+            sentence →
+          </p>
         </button>
         <button
           type="button"
           onClick={() => {
-            setActiveSheet('Review');
-            setReviewFilter('pending');
+            setActiveSheet('ReviewsLog');
+            setAuditFilter('all');
           }}
           className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 text-left hover:border-blue-400 transition-colors cursor-pointer"
         >
-          <p className="text-xs font-medium text-slate-700">Pending Quiz / Lexicon Approval</p>
+          <p className="text-xs font-medium text-slate-700">Raised &amp; Reviewed Audit Log</p>
           <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#1E40AF]">
-            {pendingReviewCount.toLocaleString()}
+            {(corpusCorrections.length + dataset.reviews.length).toLocaleString()}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-600">
-            {pendingMcqCount} MCQs · {pendingMeaningCount} meanings →
+            {corpusCorrections.length} corrections · {pendingReviewCount} unverified entries →
           </p>
         </button>
       </section>
@@ -1182,7 +1616,8 @@ export function DatasetAdminScreen({
             <span>
               Action Required:{' '}
               <strong className="font-mono-tabular">{pendingCorrectionsCount}</strong> user
-              correction{pendingCorrectionsCount === 1 ? '' : 's'} and{' '}
+              correction{pendingCorrectionsCount === 1 ? '' : 's'} ({correctionCounts.pendingWord}{' '}
+              word/headword, {correctionCounts.pendingSentence} example sentence) and{' '}
               <strong className="font-mono-tabular">{pendingReviewCount}</strong> unverified
               dataset {pendingReviewCount === 1 ? 'entry' : 'entries'} awaiting permission.
             </span>
@@ -1193,27 +1628,30 @@ export function DatasetAdminScreen({
               onClick={() => {
                 setActiveSheet('Corrections');
                 setCorrectionFilter('pending');
+                setCorrectionTargetFilter('all');
               }}
               className="rounded-md bg-amber-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-amber-900 cursor-pointer"
             >
-              Review Corrections ({pendingCorrectionsCount})
+              Review &amp; Permit Corrections ({pendingCorrectionsCount})
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSheet('Review');
-                setReviewFilter('pending');
-              }}
-              className="rounded-md border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
-            >
-              Approve Pending Entries ({pendingReviewCount})
-            </button>
+            {pendingReviewCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveSheet('Review');
+                  setReviewFilter('pending');
+                }}
+                className="rounded-md border border-amber-400 bg-white px-3 py-1.5 text-xs font-medium text-amber-950 hover:bg-amber-100 cursor-pointer"
+              >
+                Approve Pending Entries ({pendingReviewCount})
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setActiveSheet('ReviewsLog')}
               className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
-              Audit Log
+              Who Raised &amp; Reviewed
             </button>
           </div>
         </section>
@@ -1301,19 +1739,76 @@ export function DatasetAdminScreen({
             </div>
 
             {activeSheet === 'Corrections' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                  {(
+                    [
+                      { id: 'pending', label: `Pending (${correctionCounts.pending})` },
+                      { id: 'accepted', label: `Permitted (${correctionCounts.accepted})` },
+                      { id: 'rejected', label: `Rejected (${correctionCounts.rejected})` },
+                      { id: 'all', label: `All (${correctionCounts.all})` },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => setCorrectionFilter(st.id)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                        correctionFilter === st.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+                  {(
+                    [
+                      { id: 'all', label: 'All Types' },
+                      { id: 'word_meaning', label: 'Words & Meanings' },
+                      { id: 'sentence', label: 'Example Sentences' },
+                    ] as const
+                  ).map((tf) => (
+                    <button
+                      key={tf.id}
+                      type="button"
+                      onClick={() => setCorrectionTargetFilter(tf.id)}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
+                        correctionTargetFilter === tf.id
+                          ? 'bg-white text-slate-900 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {tf.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeSheet === 'ReviewsLog' && (
               <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
-                {(['pending', 'accepted', 'rejected', 'all'] as const).map((st) => (
+                {(
+                  [
+                    { id: 'all', label: 'All Activity' },
+                    { id: 'corrections', label: `User Corrections (${corpusCorrections.length})` },
+                    { id: 'editorial', label: `Dataset Reviews (${dataset.reviews.length})` },
+                  ] as const
+                ).map((af) => (
                   <button
-                    key={st}
+                    key={af.id}
                     type="button"
-                    onClick={() => setCorrectionFilter(st)}
+                    onClick={() => setAuditFilter(af.id)}
                     className={`rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                      correctionFilter === st
+                      auditFilter === af.id
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    {st === 'all' ? 'All' : st.charAt(0).toUpperCase() + st.slice(1)}
+                    {af.label}
                   </button>
                 ))}
               </div>
@@ -1348,14 +1843,35 @@ export function DatasetAdminScreen({
         {activeSheet === 'Corrections' && (
           <div className="space-y-4">
             {filteredCorrections.length === 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-                No {correctionFilter === 'all' ? '' : `${correctionFilter} `}user word or sentence
-                corrections match your filter.
+              <div className="rounded-lg border border-slate-200 bg-white p-8 text-center space-y-3">
+                <p className="text-sm text-slate-600">
+                  No {correctionFilter === 'all' ? '' : `${correctionFilter} `}
+                  {correctionTargetFilter === 'sentence'
+                    ? 'example sentence '
+                    : correctionTargetFilter === 'word_meaning'
+                    ? 'word / meaning '
+                    : 'user '}
+                  corrections match your current filter.
+                </p>
+                {corpusCorrections.length > 0 && correctionFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCorrectionFilter('all');
+                      setCorrectionTargetFilter('all');
+                    }}
+                    className="rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+                  >
+                    Show All {corpusCorrections.length} Raised Corrections
+                  </button>
+                )}
               </div>
             ) : (
               <div className="space-y-4">
                 {filteredCorrections.slice(0, rowLimit).map((c) => {
                   const isSentenceMcq = c.targetType === 'sentence_mcq';
+                  const scopeBadge = getCorrectionScopeBadge(c);
+                  const diffs = getCorrectionDiffs(c);
                   const draft = correctionDrafts[c.correction_id] ?? buildDraftFromCorrection(c);
                   const isBusy = correctionBusyId === c.correction_id;
                   const isEdited = isSentenceMcq
@@ -1378,18 +1894,14 @@ export function DatasetAdminScreen({
                       className="rounded-xl border border-slate-200 bg-white p-5 space-y-4"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-3">
-                        <div className="space-y-1.5">
+                        <div className="space-y-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
-                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
-                                isSentenceMcq
-                                  ? 'bg-indigo-100 text-indigo-900'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${scopeBadge.className}`}
                             >
-                              {isSentenceMcq ? 'Example Sentence / MCQ' : 'Word / Meaning Entry'}
+                              {scopeBadge.label}
                             </span>
-                            <span className="font-sa text-lg font-semibold text-slate-900">
+                            <span className={`${scriptFont} text-lg font-semibold text-slate-900`}>
                               {c.word}
                             </span>
                             <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono-tabular text-[11px] text-slate-600">
@@ -1401,34 +1913,46 @@ export function DatasetAdminScreen({
                             </span>
                           </div>
 
-                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                            <span>
-                              <strong className="text-slate-800">Raised by:</strong>{' '}
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-slate-700">
+                              <strong className="text-slate-900">Raised by:</strong>{' '}
                               <span className="font-medium text-slate-900">{c.submittedByName}</span>{' '}
-                              ({c.submittedByEmail})
+                              <span className="text-slate-500">({c.submittedByEmail})</span>
                               {c.createdAtIso && (
-                                <span className="text-slate-400">
-                                  {' '}
-                                  · {formatShortDateTime(c.createdAtIso)}
+                                <span className="block text-[11px] text-slate-500">
+                                  Submitted {formatShortDateTime(c.createdAtIso)}
                                 </span>
                               )}
-                            </span>
+                            </div>
 
-                            {c.reviewedByEmail && (
-                              <span className="inline-flex items-center gap-1 text-slate-700">
-                                <UserCheck className="h-3.5 w-3.5 text-[#1E40AF]" />
-                                <strong className="text-slate-800">Reviewed by:</strong>{' '}
-                                <span className="font-medium text-slate-900">
-                                  {c.reviewedByEmail}
-                                </span>
-                                {c.updatedAtIso && (
-                                  <span className="text-slate-400">
-                                    {' '}
-                                    · {formatShortDateTime(c.updatedAtIso)}
+                            <div
+                              className={`rounded-md border px-3 py-1.5 ${
+                                c.status === 'pending'
+                                  ? 'border-amber-200 bg-amber-50/70 text-amber-900'
+                                  : 'border-slate-200 bg-slate-50 text-slate-700'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1">
+                                <UserCheck className="h-3.5 w-3.5 text-[#1E40AF] shrink-0" />
+                                <strong className="text-slate-900">Reviewed by:</strong>{' '}
+                                {c.reviewedByName || c.reviewedByEmail ? (
+                                  <span className="font-medium text-slate-900">
+                                    {c.reviewedByName && c.reviewedByEmail
+                                      ? `${c.reviewedByName} (${c.reviewedByEmail})`
+                                      : c.reviewedByName || c.reviewedByEmail}
+                                  </span>
+                                ) : (
+                                  <span className="font-medium text-amber-800">
+                                    Awaiting Admin Review
                                   </span>
                                 )}
                               </span>
-                            )}
+                              {c.updatedAtIso && c.status !== 'pending' && (
+                                <span className="block text-[11px] text-slate-500">
+                                  Reviewed {formatShortDateTime(c.updatedAtIso)}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
 
@@ -1446,11 +1970,45 @@ export function DatasetAdminScreen({
                           ) : (
                             <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2.5 py-1 text-xs font-medium text-emerald-900">
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              {c.status === 'edited_accepted' ? 'Edited & Accepted' : 'Accepted'}
+                              {c.status === 'edited_accepted' ? 'Edited & Permitted' : 'Permitted'}
                             </span>
                           )}
                         </div>
                       </div>
+
+                      {diffs.length > 0 && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3.5 space-y-2">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-900">
+                            Requested Changes to Review &amp; Permit ({diffs.length})
+                          </p>
+                          <div className="space-y-1.5 text-xs">
+                            {diffs.map((d) => (
+                              <div
+                                key={d.label}
+                                className="grid grid-cols-1 gap-1.5 rounded border border-amber-100 bg-white px-3 py-2 sm:grid-cols-12 sm:items-baseline"
+                              >
+                                <span className="sm:col-span-3 font-medium text-slate-700">
+                                  {d.label}
+                                </span>
+                                <span
+                                  className={`sm:col-span-4 text-red-700 line-through decoration-red-400/70 ${
+                                    d.isScript ? `${scriptFont} text-sm` : ''
+                                  }`}
+                                >
+                                  {d.before}
+                                </span>
+                                <span
+                                  className={`sm:col-span-5 font-medium text-emerald-800 ${
+                                    d.isScript ? `${scriptFont} text-sm` : ''
+                                  }`}
+                                >
+                                  → {d.after}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
                       <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] px-3.5 py-2.5 text-xs text-slate-700">
                         <span className="font-semibold text-slate-900">Contributor Reason: </span>
@@ -1466,13 +2024,15 @@ export function DatasetAdminScreen({
                             </p>
                             <div>
                               <span className="text-slate-500">Target Word: </span>
-                              <span className="font-sa font-medium text-slate-900">
+                              <span className={`${scriptFont} font-medium text-slate-900`}>
                                 {c.originalTargetWord || c.originalHeadword}
                               </span>
                             </div>
                             <div>
-                              <span className="text-slate-500">Sanskrit Sentence: </span>
-                              <span className="font-sa text-slate-900">{c.originalExampleSa}</span>
+                              <span className="text-slate-500">{langLabel} Sentence: </span>
+                              <span className={`${scriptFont} text-slate-900`}>
+                                {c.originalExampleSa}
+                              </span>
                             </div>
                             <div>
                               <span className="text-slate-500">Translation: </span>
@@ -1484,7 +2044,7 @@ export function DatasetAdminScreen({
                             </div>
                             <div>
                               <span className="text-slate-500">Context Clue: </span>
-                              <span className="font-sa text-slate-800">
+                              <span className={`${scriptFont} text-slate-800`}>
                                 {c.originalContextClueSa || c.originalMeaningSa || '—'}
                               </span>
                             </div>
@@ -1518,7 +2078,7 @@ export function DatasetAdminScreen({
                                   onChange={(e) =>
                                     updateDraftField(c.correction_id, 'targetWord', e.target.value)
                                   }
-                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                  className={`w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 ${scriptFont} text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                                 />
                               </div>
                               <div className="space-y-1">
@@ -1538,7 +2098,7 @@ export function DatasetAdminScreen({
 
                             <div className="space-y-1">
                               <label className="block text-[11px] font-medium text-slate-700">
-                                Sanskrit Example Sentence
+                                {langLabel} Example Sentence
                               </label>
                               <textarea
                                 rows={2}
@@ -1546,7 +2106,7 @@ export function DatasetAdminScreen({
                                 onChange={(e) =>
                                   updateDraftField(c.correction_id, 'exampleSa', e.target.value)
                                 }
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                className={`w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 ${scriptFont} text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                               />
                             </div>
 
@@ -1567,7 +2127,7 @@ export function DatasetAdminScreen({
                             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                               <div className="space-y-1">
                                 <label className="block text-[11px] font-medium text-slate-700">
-                                  Context Clue (Sanskrit)
+                                  Context Clue ({langLabel})
                                 </label>
                                 <input
                                   type="text"
@@ -1579,7 +2139,7 @@ export function DatasetAdminScreen({
                                       e.target.value
                                     )
                                   }
-                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                  className={`w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 ${scriptFont} text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                                 />
                               </div>
                               <div className="space-y-1">
@@ -1626,7 +2186,7 @@ export function DatasetAdminScreen({
                             <div className="space-y-1.5 text-xs">
                               <div>
                                 <span className="text-slate-500">Headword: </span>
-                                <span className="font-sa font-medium text-slate-900">
+                                <span className={`${scriptFont} font-medium text-slate-900`}>
                                   {c.originalHeadword}
                                 </span>
                               </div>
@@ -1635,14 +2195,14 @@ export function DatasetAdminScreen({
                                 <span className="text-slate-900">{c.originalMeaningEn}</span>
                               </div>
                               <div>
-                                <span className="text-slate-500">Sanskrit Gloss: </span>
-                                <span className="font-sa text-slate-800">
+                                <span className="text-slate-500">{langLabel} Gloss: </span>
+                                <span className={`${scriptFont} text-slate-800`}>
                                   {c.originalMeaningSa || '—'}
                                 </span>
                               </div>
                               <div>
                                 <span className="text-slate-500">Example: </span>
-                                <span className="font-sa text-slate-800">
+                                <span className={`${scriptFont} text-slate-800`}>
                                   {c.originalExampleSa || '—'}
                                 </span>
                               </div>
@@ -1669,12 +2229,12 @@ export function DatasetAdminScreen({
                                   onChange={(e) =>
                                     updateDraftField(c.correction_id, 'headword', e.target.value)
                                   }
-                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                  className={`w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 ${scriptFont} text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                                 />
                               </div>
                               <div className="space-y-1">
                                 <label className="block text-[11px] font-medium text-slate-700">
-                                  Sanskrit Gloss
+                                  {langLabel} Gloss
                                 </label>
                                 <input
                                   type="text"
@@ -1682,7 +2242,7 @@ export function DatasetAdminScreen({
                                   onChange={(e) =>
                                     updateDraftField(c.correction_id, 'meaningSa', e.target.value)
                                   }
-                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                  className={`w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 ${scriptFont} text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                                 />
                               </div>
                             </div>
@@ -1703,7 +2263,7 @@ export function DatasetAdminScreen({
 
                             <div className="space-y-1">
                               <label className="block text-[11px] font-medium text-slate-700">
-                                Example Sanskrit Sentence
+                                Example {langLabel} Sentence
                               </label>
                               <input
                                 type="text"
@@ -1711,7 +2271,7 @@ export function DatasetAdminScreen({
                                 onChange={(e) =>
                                   updateDraftField(c.correction_id, 'exampleSa', e.target.value)
                                 }
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-sa text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none"
+                                className={`w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 ${scriptFont} text-xs text-slate-900 focus:border-[#1E40AF] focus:outline-none`}
                               />
                             </div>
                           </div>
@@ -1781,9 +2341,35 @@ export function DatasetAdminScreen({
         {activeSheet === 'Review' && (
           <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             {unifiedReviewItems.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
-                No {reviewFilter === 'all' ? '' : `${reviewFilter} `}MCQs or lexicon meanings match
-                your filter.
+              <div className="p-8 text-center space-y-3">
+                <p className="text-sm text-slate-600">
+                  {reviewFilter === 'pending'
+                    ? 'All seeded MCQs and lexicon meanings are already verified.'
+                    : `No ${reviewFilter === 'all' ? '' : `${reviewFilter} `}MCQs or lexicon meanings match your filter.`}
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {correctionCounts.pending > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveSheet('Corrections');
+                        setCorrectionFilter('pending');
+                      }}
+                      className="rounded-md bg-amber-800 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-amber-900 cursor-pointer"
+                    >
+                      Review Pending User Corrections ({correctionCounts.pending})
+                    </button>
+                  )}
+                  {reviewFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setReviewFilter('all')}
+                      className="rounded-md border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+                    >
+                      Show All Entries (MCQs &amp; Meanings)
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
               <table className="w-full text-left text-xs">
@@ -1815,11 +2401,11 @@ export function DatasetAdminScreen({
                           {item.targetId}
                         </p>
                       </td>
-                      <td className="px-4 py-3 font-sa text-sm font-semibold text-slate-900">
+                      <td className={`px-4 py-3 ${scriptFont} text-sm font-semibold text-slate-900`}>
                         {item.word}
                       </td>
                       <td className="px-4 py-3 max-w-md space-y-1">
-                        <p className="font-sa text-sm text-slate-900">{item.primaryText}</p>
+                        <p className={`${scriptFont} text-sm text-slate-900`}>{item.primaryText}</p>
                         <p className="text-slate-600">{item.secondaryText}</p>
                       </td>
                       <td className="px-4 py-3 font-mono-tabular text-slate-600">
@@ -1827,7 +2413,10 @@ export function DatasetAdminScreen({
                       </td>
                       <td className="px-4 py-3 max-w-xs space-y-0.5 text-slate-600">
                         <p className="font-medium text-slate-800">
-                          {item.review?.reviewer || 'Pending Reviewer'}
+                          {item.review?.reviewer ||
+                            (item.status === 'verified'
+                              ? 'Verified Baseline Corpus'
+                              : 'Awaiting Reviewer')}
                         </p>
                         {item.review?.comment && (
                           <p className="text-[11px] text-slate-500">{item.review.comment}</p>
@@ -1900,61 +2489,118 @@ export function DatasetAdminScreen({
           </div>
         )}
 
-        {/* Audit / Reviews Log Tab */}
+        {/* Unified Audit / Reviews Log Tab */}
         {activeSheet === 'ReviewsLog' && (
           <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
                 <ClipboardList className="h-3.5 w-3.5 text-[#1E40AF]" />
-                Editorial Review Audit Trail ({filteredReviewsLog.length.toLocaleString()} records)
+                Corrections &amp; Editorial Audit Trail ({auditLogRows.length.toLocaleString()}{' '}
+                records)
               </span>
-              <span>Shows who reviewed, approved, or flagged each item</span>
+              <span>Shows who raised each correction, who reviewed/permitted it, and status</span>
             </div>
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <tr>
-                  <th className="px-4 py-3">Review ID</th>
-                  <th className="px-4 py-3">Target</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Reviewed By</th>
-                  <th className="px-4 py-3">Comment / Decision</th>
-                  <th className="px-4 py-3">Updated At</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {filteredReviewsLog.slice(0, rowLimit).map((r) => (
-                  <tr key={r.review_id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono-tabular text-slate-600">{r.review_id}</td>
-                    <td className="px-4 py-3 font-mono-tabular font-medium text-slate-900">
-                      {r.target_type.toUpperCase()} · {r.target_id}
-                    </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {r.verification_status === 'verified' ? (
-                        <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Verified
-                        </span>
-                      ) : r.verification_status === 'pending' ? (
-                        <span className="inline-flex items-center gap-1 font-medium text-amber-700">
-                          <Clock className="h-3.5 w-3.5" />
-                          Pending
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-medium text-red-700">
-                          <AlertCircle className="h-3.5 w-3.5" />
-                          Needs Revision
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{r.reviewer}</td>
-                    <td className="px-4 py-3 text-slate-600">{r.comment}</td>
-                    <td className="px-4 py-3 font-mono-tabular text-slate-500 whitespace-nowrap">
-                      {formatShortDateTime(r.updated_at) || r.updated_at}
-                    </td>
+            {auditLogRows.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                No audit or correction records match your filter.
+              </div>
+            ) : (
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                  <tr>
+                    <th className="px-4 py-3">Type / ID</th>
+                    <th className="px-4 py-3">Word &amp; Change</th>
+                    <th className="px-4 py-3">Raised By</th>
+                    <th className="px-4 py-3">Reviewed / Permitted By</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3">Reason / Note</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {auditLogRows.slice(0, rowLimit).map((row) => (
+                    <tr key={row.key} className="hover:bg-slate-50/70">
+                      <td className="px-4 py-3 whitespace-nowrap space-y-1">
+                        <span
+                          className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${row.typeBadgeClass}`}
+                        >
+                          {row.typeLabel}
+                        </span>
+                        <p className="font-mono-tabular font-medium text-slate-700">
+                          {row.targetId}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3 max-w-xs space-y-0.5">
+                        {row.word && (
+                          <p className={`${scriptFont} text-sm font-semibold text-slate-900`}>
+                            {row.word}
+                          </p>
+                        )}
+                        <p className="text-slate-600 line-clamp-2">{row.summary}</p>
+                        {row.correctionRecord && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveSheet('Corrections');
+                              setCorrectionFilter('all');
+                              setCorrectionTargetFilter('all');
+                              setSheetSearch(row.correctionRecord?.entry_id || '');
+                            }}
+                            className="text-[11px] font-medium text-[#1E40AF] hover:underline cursor-pointer"
+                          >
+                            Inspect in Corrections →
+                          </button>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 space-y-0.5">
+                        <p className="font-medium text-slate-900">{row.raisedByName}</p>
+                        <p className="text-[11px] text-slate-500">{row.raisedByDetail}</p>
+                        {row.raisedAt && (
+                          <p className="font-mono-tabular text-[11px] text-slate-400">
+                            {formatShortDateTime(row.raisedAt)}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 space-y-0.5">
+                        <p
+                          className={`font-medium ${
+                            row.isPending ? 'text-amber-800' : 'text-slate-900'
+                          }`}
+                        >
+                          {row.reviewedByName}
+                        </p>
+                        {row.reviewedByDetail && (
+                          <p className="text-[11px] text-slate-500">{row.reviewedByDetail}</p>
+                        )}
+                        {row.reviewedAt && (
+                          <p className="font-mono-tabular text-[11px] text-slate-400">
+                            {formatShortDateTime(row.reviewedAt)}
+                          </p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {row.statusTone === 'accepted' ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {row.statusLabel}
+                          </span>
+                        ) : row.statusTone === 'pending' ? (
+                          <span className="inline-flex items-center gap-1 font-medium text-amber-700">
+                            <Clock className="h-3.5 w-3.5" />
+                            {row.statusLabel}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-medium text-red-700">
+                            <XCircle className="h-3.5 w-3.5" />
+                            {row.statusLabel}
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 max-w-xs text-slate-600">{row.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         )}
 
@@ -1981,11 +2627,11 @@ export function DatasetAdminScreen({
                         <td className="px-4 py-3 font-mono-tabular font-medium text-slate-700">
                           {q.mcq_id}
                         </td>
-                        <td className="px-4 py-3 font-sa text-sm font-semibold text-slate-900">
+                        <td className={`px-4 py-3 ${scriptFont} text-sm font-semibold text-slate-900`}>
                           {q.word}
                         </td>
                         <td className="px-4 py-3 max-w-md space-y-1">
-                          <p className="font-sa text-sm text-slate-900">{q.sentence_sa}</p>
+                          <p className={`${scriptFont} text-sm text-slate-900`}>{q.sentence_sa}</p>
                           <p className="text-slate-600">
                             Answer: <span className="font-medium">{q.options[q.correct_index]}</span>
                           </p>
@@ -2019,7 +2665,7 @@ export function DatasetAdminScreen({
                                 onClick={() => void handleUpdateReview('mcq', q.mcq_id, 'verified')}
                                 className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
                               >
-                                Approve
+                                Permit / Approve
                               </button>
                             )}
                             {q.verification_status !== 'pending' && (
@@ -2054,9 +2700,11 @@ export function DatasetAdminScreen({
                     {filteredWords.slice(0, rowLimit).map((w) => (
                       <tr key={w.word_id}>
                         <td className="px-4 py-3 font-mono-tabular">{w.word_id}</td>
-                        <td className="px-4 py-3 font-sa text-base font-semibold">{w.word}</td>
+                        <td className={`px-4 py-3 ${scriptFont} text-base font-semibold`}>
+                          {w.word}
+                        </td>
                         <td className="px-4 py-3">{w.transliteration}</td>
-                        <td className="px-4 py-3 font-sa">{w.grammar_note}</td>
+                        <td className={`px-4 py-3 ${scriptFont}`}>{w.grammar_note}</td>
                         <td className="px-4 py-3 text-slate-600">{w.summary_en}</td>
                       </tr>
                     ))}
@@ -2072,23 +2720,58 @@ export function DatasetAdminScreen({
                       <th className="px-4 py-3">Source &amp; Ref</th>
                       <th className="px-4 py-3">Headword</th>
                       <th className="px-4 py-3">English Meaning</th>
+                      <th className="px-4 py-3">Reviewer</th>
                       <th className="px-4 py-3">Status</th>
+                      <th className="px-4 py-3 text-right">Permit / Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredMeanings.slice(0, rowLimit).map((m) => (
-                      <tr key={m.id}>
-                        <td className="px-4 py-3 font-mono-tabular">
-                          {m.word_id} · {m.entry_id}
-                        </td>
-                        <td className="px-4 py-3">
-                          {m.source_name} ({m.source_ref})
-                        </td>
-                        <td className="px-4 py-3 font-sa text-sm font-medium">{m.headword}</td>
-                        <td className="px-4 py-3 text-slate-700">{m.meaning_en}</td>
-                        <td className="px-4 py-3">{m.verification_status}</td>
-                      </tr>
-                    ))}
+                    {filteredMeanings.slice(0, rowLimit).map((m) => {
+                      const rev = reviewByTargetKey.get(`meaning:${m.id}`);
+                      return (
+                        <tr key={m.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-mono-tabular">
+                            {m.word_id} · {m.entry_id}
+                          </td>
+                          <td className="px-4 py-3">
+                            {m.source_name} ({m.source_ref})
+                          </td>
+                          <td className={`px-4 py-3 ${scriptFont} text-sm font-medium`}>
+                            {m.headword}
+                          </td>
+                          <td className="px-4 py-3 text-slate-700">{m.meaning_en}</td>
+                          <td className="px-4 py-3 text-slate-600">
+                            {rev?.reviewer ||
+                              (m.verification_status === 'verified'
+                                ? 'Verified Baseline Corpus'
+                                : 'Awaiting Reviewer')}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">{m.verification_status}</td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {m.verification_status !== 'verified' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateReview('meaning', m.id, 'verified')}
+                                  className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800 cursor-pointer"
+                                >
+                                  Permit / Approve
+                                </button>
+                              )}
+                              {m.verification_status !== 'pending' && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleUpdateReview('meaning', m.id, 'pending')}
+                                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                                >
+                                  Set Pending
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               )}
@@ -2098,18 +2781,26 @@ export function DatasetAdminScreen({
                   <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
                     <tr>
                       <th className="px-4 py-3">Sentence ID</th>
-                      <th className="px-4 py-3">Word ID</th>
-                      <th className="px-4 py-3">Sanskrit Sentence</th>
+                      <th className="px-4 py-3">Target Word</th>
+                      <th className="px-4 py-3">{langLabel} Sentence</th>
                       <th className="px-4 py-3">English Translation</th>
+                      <th className="px-4 py-3">Source</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredSentences.slice(0, rowLimit).map((s) => (
                       <tr key={s.sentence_id}>
-                        <td className="px-4 py-3 font-mono-tabular">{s.sentence_id}</td>
-                        <td className="px-4 py-3 font-mono-tabular">{s.word_id}</td>
-                        <td className="px-4 py-3 font-sa text-sm">{s.sentence_sa}</td>
+                        <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
+                          {s.sentence_id} ({s.word_id})
+                        </td>
+                        <td className={`px-4 py-3 ${scriptFont} font-medium text-slate-900`}>
+                          {s.target_word}
+                        </td>
+                        <td className={`px-4 py-3 ${scriptFont} text-sm`}>{s.sentence_sa}</td>
                         <td className="px-4 py-3 text-slate-600">{s.translation_en}</td>
+                        <td className="px-4 py-3 font-mono-tabular text-slate-600 whitespace-nowrap">
+                          {s.source_name} {s.source_ref}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -2132,7 +2823,7 @@ export function DatasetAdminScreen({
                         <td className="px-4 py-3 font-mono-tabular whitespace-nowrap">
                           {e.explanation_id} · {e.mcq_id}
                         </td>
-                        <td className="px-4 py-3 font-sa">{e.context_clue_sa}</td>
+                        <td className={`px-4 py-3 ${scriptFont}`}>{e.context_clue_sa}</td>
                         <td className="px-4 py-3 text-slate-600">{e.grammatical_clue}</td>
                         <td className="px-4 py-3 text-slate-700">{e.why_correct}</td>
                       </tr>
@@ -2148,7 +2839,7 @@ export function DatasetAdminScreen({
           : activeSheet === 'Review'
           ? unifiedReviewItems.length > rowLimit
           : activeSheet === 'ReviewsLog'
-          ? filteredReviewsLog.length > rowLimit
+          ? auditLogRows.length > rowLimit
           : activeSheet === 'MCQs'
           ? filteredMcqs.length > rowLimit
           : activeSheet === 'Words'
@@ -2184,8 +2875,12 @@ export function DatasetAdminScreen({
                 dictionary source and relational sheet in one click.
                 {serverArchiveSaved === true && (
                   <span className="ml-1 font-medium text-emerald-700">
-                    Server archive synced in server/runtime-data/admin-archives/.
-                  </span>
+                Server archive synced in{' '}
+                {isBnCorpus
+                  ? 'server/runtime-data/admin-archives/bengali/'
+                  : 'server/runtime-data/admin-archives/'}
+                .
+              </span>
                 )}
               </p>
             </div>
@@ -2203,21 +2898,23 @@ export function DatasetAdminScreen({
               {
                 title: 'Words Headword Index',
                 count: `${manifest.wordsCount.toLocaleString()} words`,
-                desc: 'All unique canonical Sanskrit stems, IAST, and grammar notes.',
+                desc: `All unique canonical ${langLabel} stems, transliteration, and grammar notes.`,
                 csvKey: 'words_csv' as ExportArchiveKey,
                 jsonKey: 'words_json' as ExportArchiveKey,
               },
               {
                 title: 'Meanings / Senses Lexicon',
                 count: `${manifest.meaningsCount.toLocaleString()} senses`,
-                desc: 'Every source-cited meaning across Amarakosha, WordNet, and imports.',
+                desc: isBnCorpus
+                  ? 'Every source-cited meaning across Curated Bengali, Bengali WordNet, and imports.'
+                  : 'Every source-cited meaning across Amarakosha, WordNet, and imports.',
                 csvKey: 'meanings_csv' as ExportArchiveKey,
                 jsonKey: 'meanings_json' as ExportArchiveKey,
               },
               {
                 title: 'Contextual Sentences',
                 count: `${manifest.sentencesCount.toLocaleString()} sentences`,
-                desc: 'Sanskrit context sentences with English translations and clue notes.',
+                desc: `${langLabel} context sentences with English translations and clue notes.`,
                 csvKey: 'sentences_csv' as ExportArchiveKey,
                 jsonKey: 'sentences_json' as ExportArchiveKey,
               },
@@ -2243,21 +2940,23 @@ export function DatasetAdminScreen({
                 jsonKey: 'reviews_json' as ExportArchiveKey,
               },
               {
-                title: 'Amarakosha Processed Corpus',
+                title: isBnCorpus ? 'Curated Bengali Corpus' : 'Amarakosha Processed Corpus',
                 count: `${manifest.amarakoshaMeaningsCount.toLocaleString()} senses · ${manifest.amarakoshaMcqsCount.toLocaleString()} MCQs`,
-                desc: 'Devanagari-converted Amarakosha entries with Kanda.Varga.Verse citations.',
+                desc: isBnCorpus
+                  ? 'Core curated polysemous Bengali headwords and demo context items.'
+                  : 'Devanagari-converted Amarakosha entries with Kanda.Varga.Verse citations.',
                 csvKey: 'amarakosha_csv' as ExportArchiveKey,
                 jsonKey: 'amarakosha_json' as ExportArchiveKey,
               },
               {
-                title: 'Sanskrit WordNet Processed Corpus',
+                title: `${langLabel} WordNet Processed Corpus`,
                 count: `${manifest.wordnetMeaningsCount.toLocaleString()} senses · ${manifest.wordnetMcqsCount.toLocaleString()} MCQs`,
-                desc: 'Deduplicated Sanskrit WordNet polysemous senses and synset MCQs.',
+                desc: `Deduplicated ${langLabel} WordNet polysemous senses and synset MCQs.`,
                 csvKey: 'wordnet_csv' as ExportArchiveKey,
                 jsonKey: 'wordnet_json' as ExportArchiveKey,
               },
               {
-                title: 'Custom / Imported Koshas',
+                title: isBnCorpus ? 'Custom / Imported Glossaries' : 'Custom / Imported Koshas',
                 count: `${manifest.customMeaningsCount.toLocaleString()} senses · ${manifest.customMcqsCount.toLocaleString()} MCQs`,
                 desc: 'Additional dictionaries and editorial sheets imported by admins.',
                 csvKey: 'custom_csv' as ExportArchiveKey,
@@ -2313,13 +3012,15 @@ export function DatasetAdminScreen({
           <button
             type="button"
             onClick={() => {
-              setCsvText(SAMPLE_MCQ_CSV);
-              setStatusMessage('Loaded sample MCQ CSV template. Click "Validate Import" to test.');
+              setCsvText(isBnCorpus ? SAMPLE_BENGALI_MCQ_CSV : SAMPLE_MCQ_CSV);
+              setStatusMessage(
+                `Loaded sample ${langLabel} MCQ CSV template. Click "Validate Import" to test.`
+              );
               setErrorMessage(null);
             }}
             className="text-xs font-medium text-[#1E40AF] hover:underline cursor-pointer"
           >
-            Load Sample MCQ Template
+            Load Sample {langLabel} MCQ Template
           </button>
         </div>
 
@@ -2430,7 +3131,7 @@ export function DatasetAdminScreen({
                     <tr>
                       <th className="px-3 py-2">MCQ ID</th>
                       <th className="px-3 py-2">Word</th>
-                      <th className="px-3 py-2">Sanskrit Sentence</th>
+                      <th className="px-3 py-2">{langLabel} Sentence</th>
                       <th className="px-3 py-2">Correct Meaning</th>
                       <th className="px-3 py-2">Status</th>
                     </tr>
@@ -2439,8 +3140,8 @@ export function DatasetAdminScreen({
                     {validation.previewMcqs.map((q) => (
                       <tr key={q.mcq_id}>
                         <td className="px-3 py-2 font-mono-tabular">{q.mcq_id}</td>
-                        <td className="px-3 py-2 font-sa">{q.word}</td>
-                        <td className="px-3 py-2 font-sa">{q.sentence_sa}</td>
+                        <td className={`px-3 py-2 ${scriptFont}`}>{q.word}</td>
+                        <td className={`px-3 py-2 ${scriptFont}`}>{q.sentence_sa}</td>
                         <td className="px-3 py-2">{q.options[q.correct_index]}</td>
                         <td className="px-3 py-2">{q.verification_status}</td>
                       </tr>
@@ -2466,7 +3167,7 @@ export function DatasetAdminScreen({
                     {validation.previewMeanings.slice(0, 12).map((m) => (
                       <tr key={m.id}>
                         <td className="px-3 py-2 font-mono-tabular">{m.entry_id}</td>
-                        <td className="px-3 py-2 font-sa">{m.headword}</td>
+                        <td className={`px-3 py-2 ${scriptFont}`}>{m.headword}</td>
                         <td className="px-3 py-2">{m.source_name}</td>
                         <td className="px-3 py-2">{m.meaning_en}</td>
                         <td className="px-3 py-2">{m.verification_status}</td>

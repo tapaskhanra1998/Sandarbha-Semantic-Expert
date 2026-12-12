@@ -32,19 +32,24 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const body = req.body ?? {};
+  const language: 'sa' | 'bn' = body.language === 'bn' ? 'bn' : 'sa';
   const input = {
     text: typeof body.text === 'string' ? body.text : '',
     transliteration: typeof body.transliteration === 'string' ? body.transliteration : undefined,
     slow: Boolean(body.slow),
     voice: typeof body.voice === 'string' ? body.voice : undefined,
+    language,
   };
   const requestedProvider = typeof body.provider === 'string' ? body.provider : 'auto';
 
-  const result =
-    requestedProvider === 'huggingface' ||
-    (requestedProvider === 'auto' && !isGeminiTtsConfigured() && isHuggingFaceTtsConfigured())
-      ? await synthesizeHuggingFaceSanskritSpeech(input)
-      : await synthesizeIndicSanskritSpeech(input);
+  const useHf =
+    language === 'sa' &&
+    (requestedProvider === 'huggingface' ||
+      (requestedProvider === 'auto' && !isGeminiTtsConfigured() && isHuggingFaceTtsConfigured()));
+
+  const result = useHf
+    ? await synthesizeHuggingFaceSanskritSpeech(input)
+    : await synthesizeIndicSanskritSpeech(input);
 
   if (!result.ok) {
     res.status(result.status).json({ error: result.error });

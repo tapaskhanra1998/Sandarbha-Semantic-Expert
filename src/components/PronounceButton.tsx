@@ -17,6 +17,7 @@ interface PronounceButtonProps {
   speechKey: string;
   text: string;
   transliteration?: string;
+  language?: 'sa' | 'bn';
   label?: string;
   size?: 'sm' | 'md';
   variant?: 'primary' | 'subtle';
@@ -27,6 +28,7 @@ export function PronounceButton({
   speechKey,
   text,
   transliteration,
+  language = 'sa',
   label,
   size = 'md',
   variant = 'subtle',
@@ -40,6 +42,7 @@ export function PronounceButton({
   const isCachedOrLast =
     speech.lastPlayedKey === speechKey || speech.cachedKeys.includes(speechKey);
   const showReplay = isSpeaking || isPaused || isCachedOrLast;
+  const langLabel = language === 'bn' ? 'Bengali' : 'Sanskrit';
 
   const sizeClasses =
     size === 'sm'
@@ -60,12 +63,12 @@ export function PronounceButton({
     : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 hover:text-[#1E40AF]';
 
   const ariaLabel = isLoading
-    ? `Generating Sanskrit pronunciation of ${text}`
+    ? `Generating ${langLabel} pronunciation of ${text}`
     : isSpeaking
     ? `Pause pronunciation of ${text}`
     : isPaused
     ? `Resume pronunciation of ${text}`
-    : `Listen to Sanskrit pronunciation of ${text}`;
+    : `Listen to ${langLabel} pronunciation of ${text}`;
 
   return (
     <span className={`inline-flex items-center gap-1 shrink-0 ${className}`}>
@@ -73,7 +76,7 @@ export function PronounceButton({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          void speakSanskrit({ key: speechKey, text, transliteration });
+          void speakSanskrit({ key: speechKey, text, transliteration, language });
         }}
         aria-label={ariaLabel}
         aria-pressed={isSpeaking || isPaused}
@@ -101,9 +104,9 @@ export function PronounceButton({
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            void replaySanskrit({ key: speechKey, text, transliteration });
+            void replaySanskrit({ key: speechKey, text, transliteration, language });
           }}
-          aria-label={`Replay Sanskrit pronunciation of ${text}`}
+          aria-label={`Replay ${langLabel} pronunciation of ${text}`}
           title="Replay from cache"
           className={`inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 hover:text-[#1E40AF] transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] ${replaySizeClasses}`}
         >
@@ -116,6 +119,7 @@ export function PronounceButton({
 
 interface VoiceSettingsControlProps {
   compact?: boolean;
+  language?: 'sa' | 'bn';
 }
 
 const GEMINI_VOICES: { id: GeminiVoiceName; label: string }[] = [
@@ -125,17 +129,24 @@ const GEMINI_VOICES: { id: GeminiVoiceName; label: string }[] = [
   { id: 'Zephyr', label: 'Zephyr' },
 ];
 
-export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlProps) {
+export function VoiceSettingsControl({
+  compact = false,
+  language = 'sa',
+}: VoiceSettingsControlProps) {
   const speech = useSpeechEngineState();
+  const isBn = language === 'bn';
+  const langLabel = isBn ? 'Bengali' : 'Sanskrit';
   const usingGemini = speech.enginePreference === 'gemini' && speech.geminiConfigured === true;
   const usingBrowser = speech.enginePreference === 'browser';
+
+  const activeBrowserLang = isBn ? speech.bengaliBrowserVoiceLang : speech.browserVoiceLang;
 
   return (
     <div className="inline-flex flex-wrap items-center gap-2 text-xs">
       {/* Pace Selector: Normal vs Slow learner cadence */}
       <div
         role="group"
-        aria-label="Sanskrit pronunciation speed"
+        aria-label={`${langLabel} pronunciation speed`}
         className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5"
       >
         <button
@@ -147,7 +158,7 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
-          1× Sanskrit
+          1× {langLabel}
         </button>
         <button
           type="button"
@@ -164,26 +175,45 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
 
       {!compact && (
         <div className="inline-flex flex-wrap items-center gap-1.5">
-          <select
-            aria-label="Sanskrit pronunciation voice engine"
-            value={speech.enginePreference}
-            onChange={(e) => setTtsEnginePreference(e.target.value as TtsEnginePreference)}
-            className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 focus:border-[#1E40AF] focus:outline-none"
-          >
-            <option value="auto">
-              Auto (HF Vāgdhenu{speech.vagdhenuCached ? ' · Cached' : ''})
-            </option>
-            <option value="vagdhenu">
-              HF Vāgdhenu (Sanskrit ONNX{speech.vagdhenuCached ? ' · Cached' : ''})
-            </option>
-            {speech.huggingfaceApiConfigured && (
-              <option value="huggingface-api">
-                HF API ({speech.hfApiModel || 'Sanskrit_TTS'})
+          {isBn ? (
+            <select
+              aria-label="Bengali pronunciation voice engine"
+              value={
+                speech.enginePreference === 'gemini' || speech.enginePreference === 'browser'
+                  ? speech.enginePreference
+                  : 'auto'
+              }
+              onChange={(e) => setTtsEnginePreference(e.target.value as TtsEnginePreference)}
+              className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 focus:border-[#1E40AF] focus:outline-none"
+            >
+              <option value="auto">
+                Auto ({speech.geminiConfigured ? 'Gemini Bengali AI' : 'Device Bengali Voice'})
               </option>
-            )}
-            {speech.geminiConfigured && <option value="gemini">Gemini Sanskrit AI</option>}
-            <option value="browser">Device Sanskrit Voice</option>
-          </select>
+              {speech.geminiConfigured && <option value="gemini">Gemini Bengali AI</option>}
+              <option value="browser">Device Bengali Voice</option>
+            </select>
+          ) : (
+            <select
+              aria-label="Sanskrit pronunciation voice engine"
+              value={speech.enginePreference}
+              onChange={(e) => setTtsEnginePreference(e.target.value as TtsEnginePreference)}
+              className="min-h-[34px] rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 focus:border-[#1E40AF] focus:outline-none"
+            >
+              <option value="auto">
+                Auto (HF Vāgdhenu{speech.vagdhenuCached ? ' · Cached' : ''})
+              </option>
+              <option value="vagdhenu">
+                HF Vāgdhenu (Sanskrit ONNX{speech.vagdhenuCached ? ' · Cached' : ''})
+              </option>
+              {speech.huggingfaceApiConfigured && (
+                <option value="huggingface-api">
+                  HF API ({speech.hfApiModel || 'Sanskrit_TTS'})
+                </option>
+              )}
+              {speech.geminiConfigured && <option value="gemini">Gemini Sanskrit AI</option>}
+              <option value="browser">Device Sanskrit Voice</option>
+            </select>
+          )}
 
           {usingGemini && (
             <select
@@ -200,7 +230,7 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
             </select>
           )}
 
-          {!usingBrowser && !usingGemini && (
+          {!isBn && !usingBrowser && !usingGemini && (
             <span className="font-mono-tabular text-[11px] text-slate-500">
               Model: gnumanth/sanskrit-tts-wasm
               {speech.vagdhenuBackend ? ` (${speech.vagdhenuBackend.toUpperCase()})` : ''}
@@ -209,19 +239,20 @@ export function VoiceSettingsControl({ compact = false }: VoiceSettingsControlPr
         </div>
       )}
 
-      {!compact && usingBrowser && speech.browserVoiceLang && (
+      {!compact && (usingBrowser || (isBn && !speech.geminiConfigured)) && activeBrowserLang && (
         <span className="font-mono-tabular text-[11px] text-slate-500">
-          Voice: Sanskrit ({speech.browserVoiceLang})
+          Voice: {langLabel} ({activeBrowserLang})
         </span>
       )}
     </div>
   );
 }
 
-export function SpeechErrorBanner() {
+export function SpeechErrorBanner({ language = 'sa' }: { language?: 'sa' | 'bn' }) {
   const speech = useSpeechEngineState();
+  const langLabel = language === 'bn' ? 'Bengali' : 'Sanskrit';
 
-  if (speech.phase === 'loading' && speech.vagdhenuProgress) {
+  if (speech.phase === 'loading' && speech.vagdhenuProgress && language === 'sa') {
     const pct = Math.max(0, Math.min(100, Math.round(speech.vagdhenuProgress.progress)));
     return (
       <div className="mx-auto mt-3 w-full max-w-[1200px] px-4 sm:px-6">
@@ -270,7 +301,7 @@ export function SpeechErrorBanner() {
               onClick={() => setTtsEnginePreference('browser')}
               className="font-semibold text-[#1E40AF] underline cursor-pointer"
             >
-              Use Device Sanskrit Voice
+              Use Device {langLabel} Voice
             </button>
           )}
           <button

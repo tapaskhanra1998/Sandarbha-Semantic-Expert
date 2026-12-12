@@ -61,20 +61,25 @@ async function startServer() {
   });
 
   app.post('/api/tts', async (req: Request, res: Response) => {
+    const language: 'sa' | 'bn' = req.body?.language === 'bn' ? 'bn' : 'sa';
     const input = {
       text: typeof req.body?.text === 'string' ? req.body.text : '',
       transliteration:
         typeof req.body?.transliteration === 'string' ? req.body.transliteration : undefined,
       slow: Boolean(req.body?.slow),
       voice: typeof req.body?.voice === 'string' ? req.body.voice : undefined,
+      language,
     };
     const requestedProvider = typeof req.body?.provider === 'string' ? req.body.provider : 'auto';
 
-    const result =
-      requestedProvider === 'huggingface' ||
-      (requestedProvider === 'auto' && !isGeminiTtsConfigured() && isHuggingFaceTtsConfigured())
-        ? await synthesizeHuggingFaceSanskritSpeech(input)
-        : await synthesizeIndicSanskritSpeech(input);
+    const useHf =
+      language === 'sa' &&
+      (requestedProvider === 'huggingface' ||
+        (requestedProvider === 'auto' && !isGeminiTtsConfigured() && isHuggingFaceTtsConfigured()));
+
+    const result = useHf
+      ? await synthesizeHuggingFaceSanskritSpeech(input)
+      : await synthesizeIndicSanskritSpeech(input);
 
     if (!result.ok) {
       return res.status(result.status).json({ error: result.error });
@@ -89,9 +94,10 @@ async function startServer() {
   });
 
   // Public read-only endpoints for Words, Meanings, Sentences, and Verified MCQs
-  app.get('/api/dataset', (_req: Request, res: Response) => {
-    const dataset = getEditorialDataset();
-    const allMcqs = getHydratedMcqs(false);
+  app.get('/api/dataset', (req: Request, res: Response) => {
+    const language: 'sa' | 'bn' = req.query.lang === 'bn' ? 'bn' : 'sa';
+    const dataset = getEditorialDataset(language);
+    const allMcqs = getHydratedMcqs(false, language);
     res.json({
       ...dataset,
       hydratedMcqs: allMcqs,
@@ -99,7 +105,8 @@ async function startServer() {
   });
 
   app.get('/api/mcqs', (req: Request, res: Response) => {
-    let mcqs = getHydratedMcqs(true);
+    const language: 'sa' | 'bn' = req.query.lang === 'bn' ? 'bn' : 'sa';
+    let mcqs = getHydratedMcqs(true, language);
     const wordId = typeof req.query.word_id === 'string' ? req.query.word_id.trim() : '';
     const difficulty = typeof req.query.difficulty === 'string' ? req.query.difficulty.trim() : '';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().toLowerCase() : '';
@@ -126,6 +133,7 @@ async function startServer() {
   // Admin-only routes protected by verified Firebase ID token check
   app.post('/api/dataset/import', requireAdmin, async (req: Request, res: Response) => {
     try {
+      const language: 'sa' | 'bn' = req.body?.lang === 'bn' ? 'bn' : 'sa';
       let csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
       const sheetUrl = typeof req.body?.sheetUrl === 'string' ? req.body.sheetUrl : '';
 
@@ -159,7 +167,7 @@ async function startServer() {
         return res.status(400).json({ error: 'Please provide CSV/TSV text or upload a file.' });
       }
 
-      const validation = validateAndParseCsvImport(csvText, getEditorialDataset());
+      const validation = validateAndParseCsvImport(csvText, getEditorialDataset(language));
       res.json(validation);
     } catch (err) {
       res.status(500).json({
@@ -169,6 +177,7 @@ async function startServer() {
   });
 
   app.post('/api/dataset/publish', requireAdmin, (req: Request, res: Response) => {
+    const language: 'sa' | 'bn' = req.body?.lang === 'bn' ? 'bn' : 'sa';
     const meanings = Array.isArray(req.body?.meanings) ? req.body.meanings : [];
     const mcqs = Array.isArray(req.body?.mcqs) ? req.body.mcqs : [];
 
@@ -176,14 +185,15 @@ async function startServer() {
       return res.status(400).json({ error: 'No approved entries provided to publish.' });
     }
 
-    const updated = publishImportedEntries({ meanings, mcqs });
+    const updated = publishImportedEntries({ meanings, mcqs }, language);
     res.json({
       ...updated,
-      hydratedMcqs: getHydratedMcqs(false),
+      hydratedMcqs: getHydratedMcqs(false, language),
     });
   });
 
   app.patch('/api/dataset/review', requireAdmin, (req: Request, res: Response) => {
+    const language: 'sa' | 'bn' = req.body?.lang === 'bn' ? 'bn' : 'sa';
     const targetType = req.body?.targetType === 'meaning' ? 'meaning' : 'mcq';
     const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
     const status = req.body?.status as VerificationStatus;
@@ -193,10 +203,10 @@ async function startServer() {
       return res.status(400).json({ error: 'Valid targetId and verification status required.' });
     }
 
-    const updated = updateVerificationStatus(targetType, targetId, status, comment);
+    const updated = updateVerificationStatus(targetType, targetId, status, comment, language);
     res.json({
       ...updated,
-      hydratedMcqs: getHydratedMcqs(false),
+      hydratedMcqs: getHydratedMcqs(false, language),
     });
   });
 
@@ -204,23 +214,26 @@ async function startServer() {
   const VALID_EXPORT_KEYS = new Set<string>(ALL_ARCHIVE_KEYS);
 
   app.get('/api/dataset/export', requireAdmin, (req: Request, res: Response) => {
+    const language: 'sa' | 'bn' = req.query.lang === 'bn' ? 'bn' : 'sa';
     const rawFile = typeof req.query.file === 'string' ? req.query.file.trim() : '';
     if (!rawFile || rawFile === 'manifest') {
-      const manifest = syncProcessedAdminArchives();
+      const manifest = syncProcessedAdminArchives(undefined, language);
       return res.json(manifest);
     }
     if (!VALID_EXPORT_KEYS.has(rawFile)) {
       return res.status(400).json({ error: 'Unknown archive file key.' });
     }
-    const file = getAdminExportArchive(rawFile as ExportArchiveKey);
+    const file = getAdminExportArchive(rawFile as ExportArchiveKey, language);
     res.setHeader('Content-Type', file.mimeType);
     res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
     res.setHeader('Cache-Control', 'private, no-store');
     return res.send(file.content);
   });
 
-  app.post('/api/dataset/snapshot', requireAdmin, (_req: Request, res: Response) => {
-    const manifest = syncProcessedAdminArchives();
+  app.post('/api/dataset/snapshot', requireAdmin, (req: Request, res: Response) => {
+    const language: 'sa' | 'bn' =
+      req.query.lang === 'bn' || req.body?.lang === 'bn' ? 'bn' : 'sa';
+    const manifest = syncProcessedAdminArchives(undefined, language);
     return res.json(manifest);
   });
 
@@ -242,7 +255,8 @@ async function startServer() {
   app.listen(PORT, HOST, () => {
     console.log(`Sandarbha server running at http://${HOST}:${PORT}`);
     setTimeout(() => {
-      ensureAdminArchivesInitialized();
+      ensureAdminArchivesInitialized('sa');
+      ensureAdminArchivesInitialized('bn');
     }, 50);
   });
 }

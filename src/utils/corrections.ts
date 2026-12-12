@@ -1,11 +1,17 @@
 import type {
+  CorrectionScope,
   CorrectionTargetType,
   WordCorrectionRecord,
   WordCorrectionStatus,
 } from '../../shared/types.js';
 
-function timestampToIso(value: unknown): string | undefined {
-  if (value && typeof value === 'object' && 'toDate' in value && typeof (value as { toDate: () => Date }).toDate === 'function') {
+export function timestampToIso(value: unknown): string | undefined {
+  if (
+    value &&
+    typeof value === 'object' &&
+    'toDate' in value &&
+    typeof (value as { toDate: () => Date }).toDate === 'function'
+  ) {
     return (value as { toDate: () => Date }).toDate().toISOString();
   }
   return typeof value === 'string' ? value : undefined;
@@ -17,9 +23,19 @@ export function parseWordCorrectionDoc(d: Record<string, unknown>): WordCorrecti
   const targetType: CorrectionTargetType =
     d.targetType === 'sentence_mcq' ? 'sentence_mcq' : 'meaning';
 
+  const rawScope = d.correctionScope;
+  const correctionScope: CorrectionScope | undefined =
+    rawScope === 'headword' ||
+    rawScope === 'meaning' ||
+    rawScope === 'example_sentence' ||
+    rawScope === 'sentence_mcq'
+      ? rawScope
+      : undefined;
+
   return {
     correction_id: String(d.correction_id),
     targetType,
+    correctionScope,
     word_id: String(d.word_id ?? ''),
     meaning_id: String(d.meaning_id ?? ''),
     entry_id: String(d.entry_id ?? ''),
@@ -63,6 +79,7 @@ export function parseWordCorrectionDoc(d: Record<string, unknown>): WordCorrecti
     status: (d.status as WordCorrectionStatus) ?? 'pending',
     adminComment: typeof d.adminComment === 'string' ? d.adminComment : undefined,
     reviewedByUid: typeof d.reviewedByUid === 'string' ? d.reviewedByUid : undefined,
+    reviewedByName: typeof d.reviewedByName === 'string' ? d.reviewedByName : undefined,
     reviewedByEmail: typeof d.reviewedByEmail === 'string' ? d.reviewedByEmail : undefined,
     createdAtIso: timestampToIso(d.createdAt),
     updatedAtIso: timestampToIso(d.updatedAt),
