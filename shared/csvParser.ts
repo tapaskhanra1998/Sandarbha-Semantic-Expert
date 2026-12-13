@@ -11,6 +11,11 @@ import {
   selectBestBengaliExampleSegment,
 } from './bengali.js';
 import {
+  canonicalizeMarathiHeadword,
+  marathiToLatin,
+  selectBestMarathiExampleSegment,
+} from './marathi.js';
+import {
   canonicalizeHeadword,
   describeAmarakoshaLinga,
   devanagariToIast,
@@ -119,6 +124,16 @@ const KNOWN_WORD_BY_ID: Record<string, string> = {
   BW008: 'খোলা',
   BW009: 'কাঁটা',
   BW010: 'নকল',
+  MW001: 'अर्थ',
+  MW002: 'भाग',
+  MW003: 'फळ',
+  MW004: 'काळ',
+  MW005: 'पात्र',
+  MW006: 'रस',
+  MW007: 'पान',
+  MW008: 'काटा',
+  MW009: 'वर',
+  MW010: 'अंग',
 };
 
 function normalizeVerificationStatus(raw: string): VerificationStatus {
@@ -139,6 +154,12 @@ export function normalizeSourceName(raw: string, url: string): SourceName {
   }
   if (lower.includes('curated bengali')) {
     return 'Curated Bengali';
+  }
+  if (lower.includes('marathi wordnet') || url.includes('langno=12')) {
+    return 'Marathi WordNet';
+  }
+  if (lower.includes('curated marathi')) {
+    return 'Curated Marathi';
   }
   if (lower.includes('wordnet') || url.includes('indowordnet')) {
     return 'Sanskrit WordNet';
@@ -445,6 +466,115 @@ export function validateAndParseCsvImport(
     };
   }
 
+  // 1a-mr. Detect Marathi WordNet linked TSV/CSV format
+  if (headers.includes('marathi_synset') && headers.includes('marathi_gloss')) {
+    const idx = (name: string) => headers.indexOf(name);
+    const colIwnId = idx('iwn_id') !== -1 ? idx('iwn_id') : idx('hindi_id');
+    const colEnId = idx('english_id');
+    const colEnSyn = idx('english_synset_words');
+    const colEnGloss = idx('english_gloss');
+    const colMrSyn = idx('marathi_synset');
+    const colMrGloss = idx('marathi_gloss');
+
+    const previewMeanings: MeaningRecord[] = [];
+    const seenKeys = new Set<string>();
+    let skippedRows = 0;
+    let duplicateRows = 0;
+
+    for (let r = 1; r < rows.length; r++) {
+      const cols = rows[r];
+      const get = (c: number) => (c >= 0 && c < cols.length ? cleanTripleQuotedCell(cols[c]) : '');
+
+      const mrSyn = get(colMrSyn);
+      const enSyn = get(colEnSyn);
+      if (!mrSyn || mrSyn === 'NA' || !enSyn) {
+        skippedRows++;
+        continue;
+      }
+
+      const iwnId = get(colIwnId);
+      const enId = get(colEnId);
+      const enGloss = get(colEnGloss);
+      const mrGlossRaw = get(colMrGloss);
+
+      let defMr = '';
+      let exMrRaw = '';
+      const cqIdx = mrGlossRaw.indexOf(':"');
+      if (cqIdx !== -1) {
+        defMr = mrGlossRaw.slice(0, cqIdx).replace(/[।.\s:]+$/, '').trim();
+        exMrRaw = mrGlossRaw.slice(cqIdx + 2).replace(/^["\s]+|["\s]+$/g, '').trim();
+      } else {
+        const cIdx = mrGlossRaw.indexOf(':');
+        if (cIdx !== -1) {
+          defMr = mrGlossRaw.slice(0, cIdx).replace(/[।.\s:]+$/, '').trim();
+          exMrRaw = mrGlossRaw.slice(cIdx + 1).replace(/^["\s]+|["\s]+$/g, '').trim();
+        } else {
+          defMr = mrGlossRaw.replace(/[।.\s]+$/, '').trim();
+        }
+      }
+
+      const shortLabel = enSyn
+        .split(',')
+        .map((p) => p.replace(/_/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(', ');
+      const fullEn = enGloss ? `${shortLabel} — ${enGloss}` : shortLabel;
+
+      const lemmas = mrSyn
+        .split(',')
+        .map((x) => x.trim())
+        .filter((x) => x && !x.includes(' ') && /[\u0900-\u097F]/.test(x));
+
+      for (const lemma of lemmas) {
+        const resolved = resolveCanonicalWordId('', lemma, existingWords, extraAllocated);
+        const senseSig = normalizeSenseSignature(shortLabel);
+        const dedupeKey = `${resolved.wordId}::marathi wordnet::${senseSig}`;
+        if (seenKeys.has(dedupeKey)) {
+          duplicateRows++;
+          continue;
+        }
+        seenKeys.add(dedupeKey);
+
+        const { example: exMr, targetTok } = exMrRaw
+          ? selectBestMarathiExampleSegment(exMrRaw, lemma, resolved.word)
+          : { example: '', targetTok: null };
+
+        const candidate: MeaningRecord = {
+          id: `${resolved.wordId}-MWN-${iwnId || enId || r + 1}`,
+          word_id: resolved.wordId,
+          word: resolved.word,
+          entry_id: `MWN-${iwnId || enId || r + 1}`,
+          source_name: 'Marathi WordNet',
+          source_ref: iwnId || enId || `row-${r + 1}`,
+          headword: lemma,
+          meaning_sa: defMr,
+          meaning_en: fullEn,
+          example_sa: targetTok ? exMr : '',
+          source_url: `https://www.cfilt.iitb.ac.in/indowordnet/wordnet?langno=12&query=${encodeURIComponent(lemma)}`,
+          verification_status: 'verified',
+        };
+
+        if (isDuplicateMeaningCandidate(candidate, existingMeanings)) {
+          duplicateRows++;
+          continue;
+        }
+        previewMeanings.push(candidate);
+      }
+    }
+
+    return {
+      sheetType: 'wordnet_linked',
+      totalRows: rows.length - 1,
+      validRows: previewMeanings.length,
+      skippedRows,
+      duplicateRows,
+      issues,
+      previewMeanings,
+      previewMcqs: [],
+    };
+  }
+
   // 1b. Detect Sanskrit WordNet linked TSV format
   if (headers.includes('sanskrit_synset') && headers.includes('sanskrit_gloss')) {
     const idx = (name: string) => headers.indexOf(name);
@@ -629,8 +759,14 @@ export function validateAndParseCsvImport(
       }
 
       const candidateRawWord = rawWord || rawHeadword || lastWord || '';
+      const isMarathiDataset =
+        rawWordId.startsWith('MW') ||
+        existingWords.some((w) => w.word_id.startsWith('MW')) ||
+        rawSourceName.toLowerCase().includes('marathi');
       const canonCandidate = isBengaliText(candidateRawWord)
         ? canonicalizeBengaliHeadword(candidateRawWord)
+        : isMarathiDataset
+        ? canonicalizeMarathiHeadword(candidateRawWord)
         : canonicalizeHeadword(candidateRawWord);
 
       let wordId = rawWordId || '';
@@ -672,6 +808,10 @@ export function validateAndParseCsvImport(
           ? 'BWN'
           : sourceName === 'Curated Bengali'
           ? 'CB'
+          : sourceName === 'Marathi WordNet'
+          ? 'MWN'
+          : sourceName === 'Curated Marathi'
+          ? 'CM'
           : sourceName === 'Sanskrit WordNet'
           ? 'WN'
           : String(sourceName)
@@ -805,6 +945,8 @@ export function validateAndParseCsvImport(
           get(idx('transliteration')) ||
           (isBengaliText(resolved.word)
             ? bengaliToLatin(resolved.word)
+            : resolved.wordId.startsWith('MW')
+            ? marathiToLatin(resolved.word)
             : devanagariToIast(resolved.word)),
         sentence_id: get(idx('sentence_id')) || `S-IMP-${rowNum}`,
         target_word: targetWord,

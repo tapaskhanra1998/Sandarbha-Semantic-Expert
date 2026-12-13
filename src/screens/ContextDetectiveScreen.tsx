@@ -41,7 +41,8 @@ export function ContextDetectiveScreen({
   onSubmitAttempt,
 }: ContextDetectiveScreenProps) {
   const isBn = language === 'bn';
-  const scriptFont = isBn ? 'font-bn' : 'font-sa';
+  const isMr = language === 'mr';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
   const { user } = useAuth();
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
@@ -218,7 +219,13 @@ export function ContextDetectiveScreen({
             </div>
 
             <select
-              aria-label={isBn ? 'Filter quiz by Bengali word' : 'Filter quiz by Sanskrit word'}
+              aria-label={
+                isBn
+                  ? 'Filter quiz by Bengali word'
+                  : isMr
+                  ? 'Filter quiz by Marathi word'
+                  : 'Filter quiz by Sanskrit word'
+              }
               value={sessionConfig.mode === 'word' ? sessionConfig.wordId ?? '' : ''}
               onChange={(e) => {
                 const val = e.target.value;
@@ -247,7 +254,9 @@ export function ContextDetectiveScreen({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-medium text-slate-700">
-              {activeMcq.mcq_id === (isBn ? 'BQ001' : 'Q001') ? 'Demo Question · ' : ''}
+              {activeMcq.mcq_id === (isBn ? 'BQ001' : isMr ? 'MQ001' : 'Q001')
+                ? 'Demo Question · '
+                : ''}
               Question <span className="font-mono-tabular">{safeIndex + 1}</span> of{' '}
               <span className="font-mono-tabular">{deck.length}</span>
             </span>

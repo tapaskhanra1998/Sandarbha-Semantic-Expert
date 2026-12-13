@@ -20,6 +20,7 @@ import {
   type EditorialOverrideRecord,
 } from '../shared/data/defaultDataset.js';
 import { buildInitialBengaliDataset } from '../shared/data/bengaliDataset.js';
+import { buildInitialMarathiDataset } from '../shared/data/marathiDataset.js';
 import {
   mergeAmarakoshaBundleIntoDataset,
   type CompactAmarakoshaBundle,
@@ -32,6 +33,10 @@ import {
   mergeBengaliWordNetBundleIntoDataset,
   type CompactBengaliWordNetBundle,
 } from '../shared/bengaliWordnetLoader.js';
+import {
+  mergeMarathiWordNetBundleIntoDataset,
+  type CompactMarathiWordNetBundle,
+} from '../shared/marathiWordnetLoader.js';
 import { isBengaliText } from '../shared/bengali.js';
 import type {
   EditorialDataset,
@@ -67,11 +72,18 @@ function detectLanguageFromLocation(): CorpusLanguage {
   if (path.startsWith('/bengali') || langParam === 'bn') {
     return 'bn';
   }
+  if (path.startsWith('/marathi') || langParam === 'mr') {
+    return 'mr';
+  }
   return 'sa';
 }
 
 function isBengaliAttempt(attempt: LearnerAttempt): boolean {
   return attempt.mcq_id.startsWith('BQ') || attempt.word_id.startsWith('BW');
+}
+
+function isMarathiAttempt(attempt: LearnerAttempt): boolean {
+  return attempt.mcq_id.startsWith('MQ') || attempt.word_id.startsWith('MW');
 }
 
 function isBengaliOverride(override: EditorialOverrideRecord): boolean {
@@ -88,6 +100,26 @@ function isBengaliOverride(override: EditorialOverrideRecord): boolean {
       override.payloadJson.includes('Bengali WordNet') ||
       override.payloadJson.includes('Curated Bengali') ||
       isBengaliText(override.payloadJson)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isMarathiOverride(override: EditorialOverrideRecord): boolean {
+  if (
+    override.targetId.startsWith('MW') ||
+    override.targetId.startsWith('MQ') ||
+    override.targetId.startsWith('MS') ||
+    override.targetId.startsWith('ME')
+  ) {
+    return true;
+  }
+  if (override.payloadJson) {
+    if (
+      override.payloadJson.includes('Marathi WordNet') ||
+      override.payloadJson.includes('Curated Marathi')
     ) {
       return true;
     }
@@ -131,11 +163,20 @@ export function App() {
     };
   });
 
+  const [mrDataset, setMrDataset] = useState<FullDatasetResponse>(() => {
+    const initial = buildInitialMarathiDataset();
+    return {
+      ...initial,
+      hydratedMcqs: computeHydratedMcqs(initial, false),
+    };
+  });
+
   const [loading, setLoading] = useState(false);
 
-  const [selectedWordId, setSelectedWordId] = useState(() =>
-    detectLanguageFromLocation() === 'bn' ? 'BW001' : 'W001'
-  );
+  const [selectedWordId, setSelectedWordId] = useState(() => {
+    const initialLang = detectLanguageFromLocation();
+    return initialLang === 'bn' ? 'BW001' : initialLang === 'mr' ? 'MW001' : 'W001';
+  });
   const [explorerSearch, setExplorerSearch] = useState('');
 
   const [quizSession, setQuizSession] = useState<QuizSessionConfig>({ mode: 'demo10' });
@@ -151,7 +192,8 @@ export function App() {
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [adminInitialTab, setAdminInitialTab] = useState<'Corrections' | 'Review'>('Corrections');
 
-  const activeDataset = language === 'bn' ? bnDataset : saDataset;
+  const activeDataset =
+    language === 'bn' ? bnDataset : language === 'mr' ? mrDataset : saDataset;
 
   useEffect(() => {
     initSpeechSupport();
@@ -163,6 +205,8 @@ export function App() {
       document.title =
         language === 'bn'
           ? 'Sandarbha বাংলা — Context-Aware Bengali Learning System'
+          : language === 'mr'
+          ? 'Sandarbha मराठी — Context-Aware Marathi Learning System'
           : 'Sandarbha — Context-Aware Sanskrit Learning System';
     }
   }, [language]);
@@ -173,7 +217,7 @@ export function App() {
       const nextLang = detectLanguageFromLocation();
       stopSpeech();
       setLanguage(nextLang);
-      setSelectedWordId(nextLang === 'bn' ? 'BW001' : 'W001');
+      setSelectedWordId(nextLang === 'bn' ? 'BW001' : nextLang === 'mr' ? 'MW001' : 'W001');
       setExplorerSearch('');
       setQuizSession({ mode: 'demo10' });
       setQuizIndex(0);
@@ -186,14 +230,15 @@ export function App() {
   const switchLanguage = (nextLang: CorpusLanguage) => {
     stopSpeech();
     if (typeof window !== 'undefined') {
-      const targetPath = nextLang === 'bn' ? '/bengali' : '/';
+      const targetPath =
+        nextLang === 'bn' ? '/bengali' : nextLang === 'mr' ? '/marathi' : '/';
       if (window.location.pathname !== targetPath || window.location.search) {
         window.history.pushState({}, '', targetPath);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
     setLanguage(nextLang);
-    setSelectedWordId(nextLang === 'bn' ? 'BW001' : 'W001');
+    setSelectedWordId(nextLang === 'bn' ? 'BW001' : nextLang === 'mr' ? 'MW001' : 'W001');
     setExplorerSearch('');
     setQuizSession({ mode: 'demo10' });
     setQuizIndex(0);
@@ -236,7 +281,7 @@ export function App() {
     return () => unsubscribe();
   }, [authReady, isAdmin, user]);
 
-  // Sync Sanskrit (WordNet + Amarakosha) & Bengali WordNet bundles + /api/dataset + Firestore editorial_overrides
+  // Sync Sanskrit (WordNet + Amarakosha), Bengali WordNet & Marathi WordNet bundles + /api/dataset + Firestore editorial_overrides
   useEffect(() => {
     if (!authReady) return;
     let active = true;
@@ -244,9 +289,10 @@ export function App() {
     async function syncDatasets() {
       let saBase: EditorialDataset = buildInitialEditorialDataset();
       let bnBase: EditorialDataset = buildInitialBengaliDataset();
+      let mrBase: EditorialDataset = buildInitialMarathiDataset();
 
       // 1. Fetch static dictionary bundles concurrently
-      const [wnResult, akResult, bnResult] = await Promise.allSettled([
+      const [wnResult, akResult, bnResult, mrResult] = await Promise.allSettled([
         fetch('/data/wordnet-polysemous.json').then(async (resp) => {
           const ct = resp.headers.get('content-type') || '';
           if (resp.ok && ct.includes('application/json')) {
@@ -268,6 +314,13 @@ export function App() {
           }
           return null;
         }),
+        fetch('/data/marathi-wordnet-polysemous.json').then(async (resp) => {
+          const ct = resp.headers.get('content-type') || '';
+          if (resp.ok && ct.includes('application/json')) {
+            return (await resp.json()) as CompactMarathiWordNetBundle;
+          }
+          return null;
+        }),
       ]);
 
       // Merge WordNet first (W015..W8021), then Amarakosha (enriches + W8022+) for stable IDs
@@ -280,9 +333,12 @@ export function App() {
       if (bnResult.status === 'fulfilled' && bnResult.value && Array.isArray(bnResult.value.words)) {
         bnBase = mergeBengaliWordNetBundleIntoDataset(bnBase, bnResult.value);
       }
+      if (mrResult.status === 'fulfilled' && mrResult.value && Array.isArray(mrResult.value.words)) {
+        mrBase = mergeMarathiWordNetBundleIntoDataset(mrBase, mrResult.value);
+      }
 
-      // 2. Non-destructively merge server dataset overrides/additions for both corpora
-      const [saServerRes, bnServerRes] = await Promise.allSettled([
+      // 2. Non-destructively merge server dataset overrides/additions for all three corpora
+      const [saServerRes, bnServerRes, mrServerRes] = await Promise.allSettled([
         fetch('/api/dataset').then(async (resp) => {
           const ct = resp.headers.get('content-type') || '';
           if (resp.ok && ct.includes('application/json')) {
@@ -291,6 +347,13 @@ export function App() {
           return null;
         }),
         fetch('/api/dataset?lang=bn').then(async (resp) => {
+          const ct = resp.headers.get('content-type') || '';
+          if (resp.ok && ct.includes('application/json')) {
+            return (await resp.json()) as Partial<FullDatasetResponse>;
+          }
+          return null;
+        }),
+        fetch('/api/dataset?lang=mr').then(async (resp) => {
           const ct = resp.headers.get('content-type') || '';
           if (resp.ok && ct.includes('application/json')) {
             return (await resp.json()) as Partial<FullDatasetResponse>;
@@ -317,6 +380,15 @@ export function App() {
         bnBase = mergeEditorialDatasets(bnBase, bnServerRes.value);
       }
 
+      if (
+        mrServerRes.status === 'fulfilled' &&
+        mrServerRes.value &&
+        Array.isArray(mrServerRes.value.mcqs) &&
+        Array.isArray(mrServerRes.value.meanings)
+      ) {
+        mrBase = mergeEditorialDatasets(mrBase, mrServerRes.value);
+      }
+
       // 3. Apply persisted Firestore editorial_overrides partitioned by language
       try {
         const overridesRef = collection(db, 'editorial_overrides');
@@ -326,6 +398,7 @@ export function App() {
         const snap = await getDocs(q);
         const saOverrides: EditorialOverrideRecord[] = [];
         const bnOverrides: EditorialOverrideRecord[] = [];
+        const mrOverrides: EditorialOverrideRecord[] = [];
 
         snap.forEach((docSnap) => {
           const data = docSnap.data();
@@ -345,6 +418,8 @@ export function App() {
             };
             if (isBengaliOverride(record)) {
               bnOverrides.push(record);
+            } else if (isMarathiOverride(record)) {
+              mrOverrides.push(record);
             } else {
               saOverrides.push(record);
             }
@@ -353,6 +428,7 @@ export function App() {
 
         saBase = applyEditorialOverrides(saBase, saOverrides);
         bnBase = applyEditorialOverrides(bnBase, bnOverrides);
+        mrBase = applyEditorialOverrides(mrBase, mrOverrides);
       } catch {
         // Keep merged datasets if offline or overrides collection not yet populated
       }
@@ -365,6 +441,10 @@ export function App() {
         setBnDataset({
           ...bnBase,
           hydratedMcqs: computeHydratedMcqs(bnBase, false),
+        });
+        setMrDataset({
+          ...mrBase,
+          hydratedMcqs: computeHydratedMcqs(mrBase, false),
         });
         setLoading(false);
       }
@@ -422,11 +502,15 @@ export function App() {
     };
   }, [authReady, user]);
 
-  // Partition learner attempts cleanly between Sanskrit and Bengali editions
+  // Partition learner attempts cleanly across Sanskrit, Bengali, and Marathi editions
   const languageAttempts = useMemo(
     () =>
       attempts.filter((attempt) =>
-        language === 'bn' ? isBengaliAttempt(attempt) : !isBengaliAttempt(attempt)
+        language === 'bn'
+          ? isBengaliAttempt(attempt)
+          : language === 'mr'
+          ? isMarathiAttempt(attempt)
+          : !isBengaliAttempt(attempt) && !isMarathiAttempt(attempt)
       ),
     [attempts, language]
   );
@@ -481,8 +565,13 @@ export function App() {
   };
 
   const handleResetProgress = async () => {
-    const keepAttempt = (attempt: LearnerAttempt) =>
-      language === 'bn' ? !isBengaliAttempt(attempt) : isBengaliAttempt(attempt);
+    const matchesLanguageAttempt = (attempt: LearnerAttempt) =>
+      language === 'bn'
+        ? isBengaliAttempt(attempt)
+        : language === 'mr'
+        ? isMarathiAttempt(attempt)
+        : !isBengaliAttempt(attempt) && !isMarathiAttempt(attempt);
+    const keepAttempt = (attempt: LearnerAttempt) => !matchesLanguageAttempt(attempt);
 
     if (user && user.emailVerified) {
       const path = `users/${user.uid}/attempts`;
@@ -501,9 +590,7 @@ export function App() {
             is_correct: false,
             timestamp: '',
           };
-          const matchesActiveLang =
-            language === 'bn' ? isBengaliAttempt(fakeAttempt) : !isBengaliAttempt(fakeAttempt);
-          if (matchesActiveLang) {
+          if (matchesLanguageAttempt(fakeAttempt)) {
             batch.delete(docSnap.ref);
           }
         });
@@ -549,12 +636,18 @@ export function App() {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="text-center space-y-2">
-          <p className={`${language === 'bn' ? 'font-bn' : 'font-sa'} text-xl text-[#1E40AF]`}>
-            {language === 'bn' ? 'সন্দর্ভ' : 'सन्दर्भः'}
+          <p
+            className={`${
+              language === 'bn' ? 'font-bn' : language === 'mr' ? 'font-mr' : 'font-sa'
+            } text-xl text-[#1E40AF]`}
+          >
+            {language === 'bn' ? 'সন্দর্ভ' : language === 'mr' ? 'संदर्भ' : 'सन्दर्भः'}
           </p>
           <p className="text-sm text-slate-600">
             {language === 'bn'
               ? 'Loading Sandarbha Bengali lexicon and verified MCQs…'
+              : language === 'mr'
+              ? 'Loading Sandarbha Marathi lexicon and verified MCQs…'
               : 'Loading Sandarbha lexicon and verified MCQs…'}
           </p>
         </div>
@@ -737,9 +830,12 @@ export function App() {
               language={language}
               sanskritDataset={saDataset}
               bengaliDataset={bnDataset}
+              marathiDataset={mrDataset}
               onRefreshDataset={(lang, next) => {
                 if (lang === 'bn') {
                   setBnDataset(next);
+                } else if (lang === 'mr') {
+                  setMrDataset(next);
                 } else {
                   setSaDataset(next);
                 }
@@ -781,6 +877,11 @@ export function App() {
                 Sandarbha বাংলা (<span className="font-bn">সন্দর্ভ</span>) — Context-Aware Bengali
                 Learning System
               </>
+            ) : language === 'mr' ? (
+              <>
+                Sandarbha मराठी (<span className="font-mr">संदर्भ</span>) — Context-Aware Marathi
+                Learning System
+              </>
             ) : (
               <>
                 Sandarbha (<span className="font-sa">सन्दर्भः</span>) — Context-Aware Sanskrit
@@ -793,18 +894,48 @@ export function App() {
             <span>
               {language === 'bn'
                 ? 'Lexical references: Bengali WordNet (IndoWordNet Linked) & Curated Bengali Lexicon'
+                : language === 'mr'
+                ? 'Lexical references: Marathi WordNet (IndoWordNet Linked) & Curated Marathi Lexicon'
                 : 'Lexical references: Amarakosha & Sanskrit WordNet (CFILT, IIT Bombay)'}
             </span>
-            <a
-              href={language === 'bn' ? '/' : '/bengali'}
-              onClick={(e) => {
-                e.preventDefault();
-                switchLanguage(language === 'bn' ? 'sa' : 'bn');
-              }}
-              className="font-medium text-[#1E40AF] hover:underline"
-            >
-              {language === 'bn' ? 'Switch to Sanskrit Edition' : 'Open Bengali Edition (/bengali)'}
-            </a>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {language !== 'sa' && (
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchLanguage('sa');
+                  }}
+                  className="font-medium text-[#1E40AF] hover:underline"
+                >
+                  Sanskrit Edition
+                </a>
+              )}
+              {language !== 'bn' && (
+                <a
+                  href="/bengali"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchLanguage('bn');
+                  }}
+                  className="font-medium text-[#1E40AF] hover:underline"
+                >
+                  Bengali (/bengali)
+                </a>
+              )}
+              {language !== 'mr' && (
+                <a
+                  href="/marathi"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    switchLanguage('mr');
+                  }}
+                  className="font-medium text-[#1E40AF] hover:underline"
+                >
+                  Marathi (/marathi)
+                </a>
+              )}
+            </div>
           </div>
         </div>
       </footer>

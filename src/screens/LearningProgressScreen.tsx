@@ -34,7 +34,8 @@ export function LearningProgressScreen({
   onResetProgress,
 }: LearningProgressScreenProps) {
   const isBn = language === 'bn';
-  const scriptFont = isBn ? 'font-bn' : 'font-sa';
+  const isMr = language === 'mr';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
   const [confirmReset, setConfirmReset] = useState(false);
   const [wordSearch, setWordSearch] = useState('');
   const [wordLimit, setWordLimit] = useState(30);
@@ -119,8 +120,8 @@ export function LearningProgressScreen({
             My Learning Progress
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Track completed questions, contextual accuracy by {isBn ? 'Bengali' : 'Sanskrit'}{' '}
-            headword, and revisit past explanations.
+            Track completed questions, contextual accuracy by{' '}
+            {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} headword, and revisit past explanations.
           </p>
         </div>
 
@@ -227,7 +228,8 @@ export function LearningProgressScreen({
       <section className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-display text-lg font-semibold text-slate-900">
-            Accuracy by {isBn ? 'Bengali' : 'Sanskrit'} Word ({filteredWordStats.length.toLocaleString()})
+            Accuracy by {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} Word (
+            {filteredWordStats.length.toLocaleString()})
           </h2>
           <div className="relative w-full sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />

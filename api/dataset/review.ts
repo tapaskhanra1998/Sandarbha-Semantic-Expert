@@ -1,8 +1,10 @@
+import { buildInitialBengaliDataset } from '../../shared/data/bengaliDataset.js';
 import {
   applyVerificationStatusUpdate,
   buildInitialEditorialDataset,
   computeHydratedMcqs,
 } from '../../shared/data/defaultDataset.js';
+import { buildInitialMarathiDataset } from '../../shared/data/marathiDataset.js';
 import type { VerificationStatus } from '../../shared/types.js';
 import { verifyAdminAuthorizationHeader } from '../../server/lib/adminAuth.js';
 import type { VercelRequestLike, VercelResponseLike } from '../../server/lib/vercelTypes.js';
@@ -19,6 +21,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return res.status(authResult.status).json({ error: authResult.error });
   }
 
+  const lang = req.body?.lang;
+  const baseDataset =
+    lang === 'bn'
+      ? buildInitialBengaliDataset()
+      : lang === 'mr'
+      ? buildInitialMarathiDataset()
+      : buildInitialEditorialDataset();
+
   const targetType = req.body?.targetType === 'meaning' ? 'meaning' : 'mcq';
   const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
   const status = req.body?.status as VerificationStatus;
@@ -29,7 +39,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const updated = applyVerificationStatusUpdate(
-    buildInitialEditorialDataset(),
+    baseDataset,
     targetType,
     targetId,
     status,

@@ -39,7 +39,8 @@ export function LearnByContextScreen({
   onExploreWord,
 }: LearnByContextScreenProps) {
   const isBn = language === 'bn';
-  const scriptFont = isBn ? 'font-bn' : 'font-sa';
+  const isMr = language === 'mr';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
   const { user } = useAuth();
   const [clueVisible, setClueVisible] = useState(true);
   const [wordSearch, setWordSearch] = useState('');
@@ -155,7 +156,7 @@ export function LearnByContextScreen({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Examine how surrounding words, inflections, and domain cues resolve polysemy in{' '}
-            {isBn ? 'Bengali' : 'Sanskrit'}.
+            {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'}.
           </p>
         </div>
 
@@ -187,7 +188,13 @@ export function LearnByContextScreen({
             type="text"
             value={wordSearch}
             onChange={(e) => setWordSearch(e.target.value)}
-            placeholder={isBn ? 'Find word (অর্থ, পাত্র...)' : 'Find word (पत्र, bala...)'}
+            placeholder={
+              isBn
+                ? 'Find word (অর্থ, পাত্র...)'
+                : isMr
+                ? 'Find word (अर्थ, पात्र, काटा...)'
+                : 'Find word (पत्र, bala...)'
+            }
             aria-label="Search words with context examples"
             className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
           />
@@ -378,8 +385,8 @@ export function LearnByContextScreen({
           {!clueVisible ? (
             <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
               Clues are hidden so you can deduce the meaning from the{' '}
-              {isBn ? 'Bengali' : 'Sanskrit'} sentence first. Click &ldquo;Reveal Clues&rdquo; to
-              inspect the linguistic reasoning.
+              {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} sentence first. Click &ldquo;Reveal
+              Clues&rdquo; to inspect the linguistic reasoning.
             </div>
           ) : (
             <div className="space-y-4">

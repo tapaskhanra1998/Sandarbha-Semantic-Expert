@@ -1,3 +1,6 @@
+import { buildInitialBengaliDataset } from '../../shared/data/bengaliDataset.js';
+import { buildInitialEditorialDataset } from '../../shared/data/defaultDataset.js';
+import { buildInitialMarathiDataset } from '../../shared/data/marathiDataset.js';
 import { validateAndParseCsvImport } from '../../shared/csvParser.js';
 import {
   toGoogleSheetsCsvExportUrl,
@@ -18,6 +21,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   try {
+    const lang = req.body?.lang;
+    const baseDataset =
+      lang === 'bn'
+        ? buildInitialBengaliDataset()
+        : lang === 'mr'
+        ? buildInitialMarathiDataset()
+        : buildInitialEditorialDataset();
+
     let csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
     const sheetUrl = typeof req.body?.sheetUrl === 'string' ? req.body.sheetUrl : '';
 
@@ -51,7 +62,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       return res.status(400).json({ error: 'Please provide CSV/TSV text or upload a file.' });
     }
 
-    const validation = validateAndParseCsvImport(csvText);
+    const validation = validateAndParseCsvImport(csvText, baseDataset);
     return res.status(200).json(validation);
   } catch (err) {
     return res.status(500).json({

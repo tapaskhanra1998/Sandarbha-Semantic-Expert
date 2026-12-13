@@ -36,6 +36,8 @@ export function buildQuizDeck(
     const demoIds =
       language === 'bn'
         ? ['BQ001', 'BQ002', 'BQ003', 'BQ004', 'BQ005', 'BQ006', 'BQ007', 'BQ008', 'BQ009', 'BQ010']
+        : language === 'mr'
+        ? ['MQ001', 'MQ002', 'MQ003', 'MQ004', 'MQ005', 'MQ006', 'MQ007', 'MQ008', 'MQ009', 'MQ010']
         : ['Q001', 'Q011', 'Q021', 'Q031', 'Q039', 'Q047', 'Q057', 'Q063', 'Q069', 'Q075'];
     const byId = new Map(uniqueMcqs.map((q) => [q.mcq_id, q]));
     const curated = demoIds.map((id) => byId.get(id)).filter((x): x is HydratedMcq => Boolean(x));

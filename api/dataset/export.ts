@@ -22,7 +22,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       : typeof req.body?.lang === 'string'
       ? String(req.body.lang).trim()
       : '';
-  const language: 'sa' | 'bn' = rawLang === 'bn' ? 'bn' : 'sa';
+  const language: 'sa' | 'bn' | 'mr' =
+    rawLang === 'bn' ? 'bn' : rawLang === 'mr' ? 'mr' : 'sa';
 
   if (req.method === 'POST') {
     const manifest = syncProcessedAdminArchives(undefined, language);

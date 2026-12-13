@@ -1,8 +1,10 @@
+import { buildInitialBengaliDataset } from '../../shared/data/bengaliDataset.js';
 import {
   buildInitialEditorialDataset,
   computeHydratedMcqs,
   mergeImportedEntries,
 } from '../../shared/data/defaultDataset.js';
+import { buildInitialMarathiDataset } from '../../shared/data/marathiDataset.js';
 import type { HydratedMcq, MeaningRecord } from '../../shared/types.js';
 import { verifyAdminAuthorizationHeader } from '../../server/lib/adminAuth.js';
 import type { VercelRequestLike, VercelResponseLike } from '../../server/lib/vercelTypes.js';
@@ -19,6 +21,14 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return res.status(authResult.status).json({ error: authResult.error });
   }
 
+  const lang = req.body?.lang;
+  const baseDataset =
+    lang === 'bn'
+      ? buildInitialBengaliDataset()
+      : lang === 'mr'
+      ? buildInitialMarathiDataset()
+      : buildInitialEditorialDataset();
+
   const meanings = Array.isArray(req.body?.meanings)
     ? (req.body.meanings as MeaningRecord[])
     : [];
@@ -28,7 +38,7 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
     return res.status(400).json({ error: 'No approved entries provided to publish.' });
   }
 
-  const updated = mergeImportedEntries(buildInitialEditorialDataset(), { meanings, mcqs });
+  const updated = mergeImportedEntries(baseDataset, { meanings, mcqs });
   return res.status(200).json({
     ...updated,
     hydratedMcqs: computeHydratedMcqs(updated, false),

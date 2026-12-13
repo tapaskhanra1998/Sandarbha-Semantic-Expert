@@ -3,11 +3,16 @@ import {
   buildInitialEditorialDataset,
   computeHydratedMcqs,
 } from '../shared/data/defaultDataset.js';
+import { buildInitialMarathiDataset } from '../shared/data/marathiDataset.js';
 import type { VercelRequestLike, VercelResponseLike } from '../server/lib/vercelTypes.js';
 
 export default function handler(req: VercelRequestLike, res: VercelResponseLike) {
-  const isBn = req.query?.lang === 'bn';
-  const ds = isBn ? buildInitialBengaliDataset() : buildInitialEditorialDataset();
+  const ds =
+    req.query?.lang === 'bn'
+      ? buildInitialBengaliDataset()
+      : req.query?.lang === 'mr'
+      ? buildInitialMarathiDataset()
+      : buildInitialEditorialDataset();
   let mcqs = computeHydratedMcqs(ds, true);
 
   const wordId = typeof req.query.word_id === 'string' ? req.query.word_id.trim() : '';

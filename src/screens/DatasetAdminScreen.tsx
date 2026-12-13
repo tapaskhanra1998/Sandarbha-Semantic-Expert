@@ -72,6 +72,7 @@ interface DatasetAdminScreenProps {
   language?: CorpusLanguage;
   sanskritDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
   bengaliDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
+  marathiDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
   onRefreshDataset: (
     lang: CorpusLanguage,
     next: EditorialDataset & { hydratedMcqs: HydratedMcq[] }
@@ -84,6 +85,9 @@ Q103,W007,शास्त्र,śāstra,शास्त्रम्,सङ्�
 
 const SAMPLE_BENGALI_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
 BQ011,BW001,অর্থ,artha,অর্থ,শব্দটির সঠিক অর্থ অভিধান দেখে বুঝে নাও।,Look up the dictionary to understand the exact meaning of the word.,Lexical meaning / sense,Money / wealth,Purpose / aim,Half part,0,Foundational,Curated Bengali,Core-Lexicon-11,শব্দটির সঠিক … অভিধান দেখে,exact ... look up dictionary,Phrase "শব্দটির ... অর্থ অভিধান দেখে" refers to lexical sense.,Combined with শব্দটির (of the word) and অভিধান (dictionary) it denotes lexical meaning.,pending`;
+
+const SAMPLE_MARATHI_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
+MQ011,MW001,अर्थ,artha,अर्थ,शब्दकोशात या कठीण शब्दाचा नेमका अर्थ दिला आहे.,The exact meaning of this difficult word is given in the dictionary.,Lexical meaning / sense,Money / wealth,Purpose / aim,Half portion,0,Foundational,Curated Marathi,Core-Lexicon-11,शब्दकोशात … शब्दाचा … अर्थ,in the dictionary ... word's meaning,Genitive शब्दाचा (of the word) + locative शब्दकोशात (in dictionary) specify lexical sense.,Combined with शब्दकोशात (in the dictionary) and शब्दाचा (of the word) it denotes lexical meaning.,pending`;
 
 interface SavedSnapshotMeta {
   snapshot_id: string;
@@ -202,6 +206,19 @@ function isBengaliCorrection(c: WordCorrectionRecord): boolean {
   );
 }
 
+function isMarathiCorrection(c: WordCorrectionRecord): boolean {
+  if (
+    c.word_id.startsWith('MW') ||
+    (c.mcq_id ?? '').startsWith('MQ') ||
+    c.entry_id.startsWith('CM') ||
+    c.entry_id.startsWith('MWN')
+  ) {
+    return true;
+  }
+  if (c.sourceName === 'Curated Marathi' || c.sourceName === 'Marathi WordNet') return true;
+  return false;
+}
+
 interface CorrectionDiffField {
   label: string;
   before: string;
@@ -211,7 +228,8 @@ interface CorrectionDiffField {
 
 function getCorrectionDiffs(c: WordCorrectionRecord): CorrectionDiffField[] {
   const isBn = isBengaliCorrection(c);
-  const langLabel = isBn ? 'Bengali' : 'Sanskrit';
+  const isMr = isMarathiCorrection(c);
+  const langLabel = isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit';
   const diffs: CorrectionDiffField[] = [];
   if (c.targetType === 'sentence_mcq') {
     const origTarget = c.originalTargetWord || c.originalHeadword;
@@ -306,15 +324,22 @@ export function DatasetAdminScreen({
   language = 'sa',
   sanskritDataset,
   bengaliDataset,
+  marathiDataset,
   onRefreshDataset,
   initialTab = 'Corrections',
 }: DatasetAdminScreenProps) {
   const { user } = useAuth();
   const [adminLanguage, setAdminLanguage] = useState<CorpusLanguage>(language);
-  const dataset = adminLanguage === 'bn' ? bengaliDataset : sanskritDataset;
+  const dataset =
+    adminLanguage === 'bn'
+      ? bengaliDataset
+      : adminLanguage === 'mr'
+      ? marathiDataset
+      : sanskritDataset;
   const isBnCorpus = adminLanguage === 'bn';
-  const scriptFont = isBnCorpus ? 'font-bn' : 'font-sa';
-  const langLabel = isBnCorpus ? 'Bengali' : 'Sanskrit';
+  const isMrCorpus = adminLanguage === 'mr';
+  const scriptFont = isBnCorpus ? 'font-bn' : isMrCorpus ? 'font-mr' : 'font-sa';
+  const langLabel = isBnCorpus ? 'Bengali' : isMrCorpus ? 'Marathi' : 'Sanskrit';
 
   const [activeSheet, setActiveSheet] = useState<SheetTab>(initialTab);
   const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('pending');
@@ -359,19 +384,30 @@ export function DatasetAdminScreen({
   };
 
   const pendingSaCorrections = useMemo(
-    () => corrections.filter((c) => !isBengaliCorrection(c) && c.status === 'pending').length,
+    () =>
+      corrections.filter(
+        (c) => !isBengaliCorrection(c) && !isMarathiCorrection(c) && c.status === 'pending'
+      ).length,
     [corrections]
   );
   const pendingBnCorrections = useMemo(
     () => corrections.filter((c) => isBengaliCorrection(c) && c.status === 'pending').length,
     [corrections]
   );
+  const pendingMrCorrections = useMemo(
+    () => corrections.filter((c) => isMarathiCorrection(c) && c.status === 'pending').length,
+    [corrections]
+  );
   const corpusCorrections = useMemo(
     () =>
       corrections.filter((c) =>
-        isBnCorpus ? isBengaliCorrection(c) : !isBengaliCorrection(c)
+        isBnCorpus
+          ? isBengaliCorrection(c)
+          : isMrCorpus
+          ? isMarathiCorrection(c)
+          : !isBengaliCorrection(c) && !isMarathiCorrection(c)
       ),
-    [corrections, isBnCorpus]
+    [corrections, isBnCorpus, isMrCorpus]
   );
 
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
@@ -489,7 +525,8 @@ export function DatasetAdminScreen({
     setSavingSnapshot(true);
     try {
       const m = buildAdminDatasetManifest(targetDataset, adminLanguage);
-      const snapshotId = `${isBnCorpus ? 'SNAP_BN_' : 'SNAP_'}${Date.now()}`;
+      const snapshotPrefix = isBnCorpus ? 'SNAP_BN_' : isMrCorpus ? 'SNAP_MR_' : 'SNAP_';
+      const snapshotId = `${snapshotPrefix}${Date.now()}`;
       const record = {
         snapshot_id: snapshotId,
         wordsCount: m.wordsCount,
@@ -838,7 +875,7 @@ export function DatasetAdminScreen({
 
       if (!finalTargetWord || !finalSentenceSa || !finalTranslationEn || !finalMeaningEn) {
         setErrorMessage(
-          'Target word, Sanskrit sentence, English translation, and contextual meaning cannot be empty.'
+          `Target word, ${langLabel} sentence, English translation, and contextual meaning cannot be empty.`
         );
         return;
       }
@@ -1532,6 +1569,26 @@ export function DatasetAdminScreen({
               {pendingBnCorrections > 0 && (
                 <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
                   {pendingBnCorrections}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminLanguage('mr');
+                setValidation(null);
+                setRowLimit(40);
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                adminLanguage === 'mr'
+                  ? 'bg-white text-[#1E40AF] shadow-sm font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Marathi Corpus
+              {pendingMrCorrections > 0 && (
+                <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
+                  {pendingMrCorrections}
                 </span>
               )}
             </button>
@@ -2878,6 +2935,8 @@ export function DatasetAdminScreen({
                 Server archive synced in{' '}
                 {isBnCorpus
                   ? 'server/runtime-data/admin-archives/bengali/'
+                  : isMrCorpus
+                  ? 'server/runtime-data/admin-archives/marathi/'
                   : 'server/runtime-data/admin-archives/'}
                 .
               </span>
@@ -2907,6 +2966,8 @@ export function DatasetAdminScreen({
                 count: `${manifest.meaningsCount.toLocaleString()} senses`,
                 desc: isBnCorpus
                   ? 'Every source-cited meaning across Curated Bengali, Bengali WordNet, and imports.'
+                  : isMrCorpus
+                  ? 'Every source-cited meaning across Curated Marathi, Marathi WordNet, and imports.'
                   : 'Every source-cited meaning across Amarakosha, WordNet, and imports.',
                 csvKey: 'meanings_csv' as ExportArchiveKey,
                 jsonKey: 'meanings_json' as ExportArchiveKey,
@@ -2940,10 +3001,16 @@ export function DatasetAdminScreen({
                 jsonKey: 'reviews_json' as ExportArchiveKey,
               },
               {
-                title: isBnCorpus ? 'Curated Bengali Corpus' : 'Amarakosha Processed Corpus',
+                title: isBnCorpus
+                  ? 'Curated Bengali Corpus'
+                  : isMrCorpus
+                  ? 'Curated Marathi Corpus'
+                  : 'Amarakosha Processed Corpus',
                 count: `${manifest.amarakoshaMeaningsCount.toLocaleString()} senses · ${manifest.amarakoshaMcqsCount.toLocaleString()} MCQs`,
                 desc: isBnCorpus
                   ? 'Core curated polysemous Bengali headwords and demo context items.'
+                  : isMrCorpus
+                  ? 'Core curated polysemous Marathi headwords and demo context items.'
                   : 'Devanagari-converted Amarakosha entries with Kanda.Varga.Verse citations.',
                 csvKey: 'amarakosha_csv' as ExportArchiveKey,
                 jsonKey: 'amarakosha_json' as ExportArchiveKey,
@@ -2956,7 +3023,10 @@ export function DatasetAdminScreen({
                 jsonKey: 'wordnet_json' as ExportArchiveKey,
               },
               {
-                title: isBnCorpus ? 'Custom / Imported Glossaries' : 'Custom / Imported Koshas',
+                title:
+                  isBnCorpus || isMrCorpus
+                    ? 'Custom / Imported Glossaries'
+                    : 'Custom / Imported Koshas',
                 count: `${manifest.customMeaningsCount.toLocaleString()} senses · ${manifest.customMcqsCount.toLocaleString()} MCQs`,
                 desc: 'Additional dictionaries and editorial sheets imported by admins.',
                 csvKey: 'custom_csv' as ExportArchiveKey,
@@ -3012,7 +3082,13 @@ export function DatasetAdminScreen({
           <button
             type="button"
             onClick={() => {
-              setCsvText(isBnCorpus ? SAMPLE_BENGALI_MCQ_CSV : SAMPLE_MCQ_CSV);
+              setCsvText(
+                isBnCorpus
+                  ? SAMPLE_BENGALI_MCQ_CSV
+                  : isMrCorpus
+                  ? SAMPLE_MARATHI_MCQ_CSV
+                  : SAMPLE_MCQ_CSV
+              );
               setStatusMessage(
                 `Loaded sample ${langLabel} MCQ CSV template. Click "Validate Import" to test.`
               );

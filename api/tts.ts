@@ -32,7 +32,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
   }
 
   const body = req.body ?? {};
-  const language: 'sa' | 'bn' = body.language === 'bn' ? 'bn' : 'sa';
+  const language: 'sa' | 'bn' | 'mr' =
+    body.language === 'bn' ? 'bn' : body.language === 'mr' ? 'mr' : 'sa';
   const input = {
     text: typeof body.text === 'string' ? body.text : '',
     transliteration: typeof body.transliteration === 'string' ? body.transliteration : undefined,

@@ -6,6 +6,7 @@
     --font-sans: "DM Sans", "Noto Serif Devanagari", "Noto Serif Bengali", system-ui, -apple-system, sans-serif;
     --font-sa: "Noto Serif Devanagari", "Fraunces", serif;
     --font-bn: "Noto Serif Bengali", "Fraunces", serif;
+    --font-mr: "Noto Serif Devanagari", "Fraunces", serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -28,6 +29,11 @@
   .font-bn {
     font-family: var(--font-bn);
     line-height: 1.75;
+  }
+
+  .font-mr {
+    font-family: var(--font-mr);
+    line-height: 1.7;
   }
 
   .font-mono-tabular {

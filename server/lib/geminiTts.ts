@@ -46,7 +46,7 @@ export interface TtsSynthesisInput {
   transliteration?: string;
   slow?: boolean;
   voice?: string;
-  language?: 'sa' | 'bn';
+  language?: 'sa' | 'bn' | 'mr';
 }
 
 export type TtsSynthesisResult =
@@ -56,8 +56,10 @@ export type TtsSynthesisResult =
 export async function synthesizeIndicSanskritSpeech(
   input: TtsSynthesisInput
 ): Promise<TtsSynthesisResult> {
-  const language: 'sa' | 'bn' = input.language === 'bn' ? 'bn' : 'sa';
+  const language: 'sa' | 'bn' | 'mr' =
+    input.language === 'bn' ? 'bn' : input.language === 'mr' ? 'mr' : 'sa';
   const isBengali = language === 'bn';
+  const isMarathi = language === 'mr';
   const ttsAi = getTtsClient();
   if (!ttsAi) {
     return {
@@ -65,6 +67,8 @@ export async function synthesizeIndicSanskritSpeech(
       status: 503,
       error: isBengali
         ? 'Server Gemini Bengali TTS is unavailable (GEMINI_API_KEY not configured). Using Device Bengali Voice.'
+        : isMarathi
+        ? 'Server Gemini Marathi TTS is unavailable (GEMINI_API_KEY not configured). Using Device Marathi Voice.'
         : 'Server Gemini Sanskrit TTS is unavailable (GEMINI_API_KEY not configured). Using Device Sanskrit Phonetic Voice.',
     };
   }
@@ -77,6 +81,8 @@ export async function synthesizeIndicSanskritSpeech(
       status: 400,
       error: isBengali
         ? 'Bengali text is required for pronunciation.'
+        : isMarathi
+        ? 'Marathi text is required for pronunciation.'
         : 'Sanskrit text is required for pronunciation.',
     };
   }
@@ -107,6 +113,8 @@ export async function synthesizeIndicSanskritSpeech(
   const paceInstruction = slow
     ? isBengali
       ? 'Speak slowly and clearly for Bengali learners, pausing naturally at phrase boundaries.'
+      : isMarathi
+      ? 'Speak slowly and clearly for Marathi learners, pausing naturally at phrase boundaries.'
       : 'Speak slowly and deliberately for Sanskrit learners, pausing slightly at word and sandhi boundaries.'
     : 'Speak at a calm, measured, natural scholarly cadence.';
 
@@ -115,6 +123,12 @@ export async function synthesizeIndicSanskritSpeech(
         'Native Standard Colloquial Bengali (প্রমিত বাংলা / bn-IN) scholar reading pure Bengali script — NOT Hindi.',
         paceInstruction,
         'Articulate natural Bengali phonology: rounded অ (o/ô), clear dental vs retroflex stops, retroflex flaps ড়/ঢ়, nasalized candrabindu (ঁ), anusvāra (ং as ng), palatal শ/ষ/স (sh), conjuncts like ক্ষ (kkh/kh) and জ্ঞ (gg), and authentic Bengali sentence intonation without Hindi accent.',
+      ].join(' ')
+    : isMarathi
+    ? [
+        'Native Standard Marathi (प्रमाण मराठी / mr-IN) scholar reading pure Marathi Devanagari — NOT Hindi.',
+        paceInstruction,
+        'Articulate authentic Marathi phonology: clear retroflex lateral ळ (ḷ), distinction between dental vs retroflex stops, Marathi alveolar/palatal affricates च/ज/झ, pronounce ज्ञ strictly as Marathi dnya (never Hindi gya), natural Marathi word-final schwa deletion where appropriate, crisp anusvāra (ं), and authentic Marathi cadence.',
       ].join(' ')
     : [
         'Classical Sanskrit (sa-IN) scholar reading pure Sanskrit Devanagari — NOT Hindi.',

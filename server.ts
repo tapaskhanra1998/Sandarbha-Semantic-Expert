@@ -8,9 +8,14 @@ import {
   getEditorialDataset,
   getHydratedMcqs,
   publishImportedEntries,
+  type ServerCorpusLanguage,
   syncProcessedAdminArchives,
   updateVerificationStatus,
 } from './server/data/datasetStore.js';
+
+function parseServerLang(raw: unknown): ServerCorpusLanguage {
+  return raw === 'bn' ? 'bn' : raw === 'mr' ? 'mr' : 'sa';
+}
 import { ALL_ARCHIVE_KEYS, type ExportArchiveKey } from './shared/datasetExporter.js';
 import {
   toGoogleSheetsCsvExportUrl,
@@ -61,7 +66,7 @@ async function startServer() {
   });
 
   app.post('/api/tts', async (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' = req.body?.language === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.body?.language);
     const input = {
       text: typeof req.body?.text === 'string' ? req.body.text : '',
       transliteration:
@@ -95,7 +100,7 @@ async function startServer() {
 
   // Public read-only endpoints for Words, Meanings, Sentences, and Verified MCQs
   app.get('/api/dataset', (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' = req.query.lang === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.query.lang);
     const dataset = getEditorialDataset(language);
     const allMcqs = getHydratedMcqs(false, language);
     res.json({
@@ -105,7 +110,7 @@ async function startServer() {
   });
 
   app.get('/api/mcqs', (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' = req.query.lang === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.query.lang);
     let mcqs = getHydratedMcqs(true, language);
     const wordId = typeof req.query.word_id === 'string' ? req.query.word_id.trim() : '';
     const difficulty = typeof req.query.difficulty === 'string' ? req.query.difficulty.trim() : '';
@@ -133,7 +138,7 @@ async function startServer() {
   // Admin-only routes protected by verified Firebase ID token check
   app.post('/api/dataset/import', requireAdmin, async (req: Request, res: Response) => {
     try {
-      const language: 'sa' | 'bn' = req.body?.lang === 'bn' ? 'bn' : 'sa';
+      const language = parseServerLang(req.body?.lang);
       let csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';
       const sheetUrl = typeof req.body?.sheetUrl === 'string' ? req.body.sheetUrl : '';
 
@@ -177,7 +182,7 @@ async function startServer() {
   });
 
   app.post('/api/dataset/publish', requireAdmin, (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' = req.body?.lang === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.body?.lang);
     const meanings = Array.isArray(req.body?.meanings) ? req.body.meanings : [];
     const mcqs = Array.isArray(req.body?.mcqs) ? req.body.mcqs : [];
 
@@ -193,7 +198,7 @@ async function startServer() {
   });
 
   app.patch('/api/dataset/review', requireAdmin, (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' = req.body?.lang === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.body?.lang);
     const targetType = req.body?.targetType === 'meaning' ? 'meaning' : 'mcq';
     const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId : '';
     const status = req.body?.status as VerificationStatus;
@@ -214,7 +219,7 @@ async function startServer() {
   const VALID_EXPORT_KEYS = new Set<string>(ALL_ARCHIVE_KEYS);
 
   app.get('/api/dataset/export', requireAdmin, (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' = req.query.lang === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.query.lang);
     const rawFile = typeof req.query.file === 'string' ? req.query.file.trim() : '';
     if (!rawFile || rawFile === 'manifest') {
       const manifest = syncProcessedAdminArchives(undefined, language);
@@ -231,8 +236,7 @@ async function startServer() {
   });
 
   app.post('/api/dataset/snapshot', requireAdmin, (req: Request, res: Response) => {
-    const language: 'sa' | 'bn' =
-      req.query.lang === 'bn' || req.body?.lang === 'bn' ? 'bn' : 'sa';
+    const language = parseServerLang(req.query.lang ?? req.body?.lang);
     const manifest = syncProcessedAdminArchives(undefined, language);
     return res.json(manifest);
   });
@@ -257,6 +261,7 @@ async function startServer() {
     setTimeout(() => {
       ensureAdminArchivesInitialized('sa');
       ensureAdminArchivesInitialized('bn');
+      ensureAdminArchivesInitialized('mr');
     }, 50);
   });
 }

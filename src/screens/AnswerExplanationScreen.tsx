@@ -40,7 +40,8 @@ export function AnswerExplanationScreen({
   onViewProgress,
 }: AnswerExplanationScreenProps) {
   const isBn = language === 'bn';
-  const scriptFont = isBn ? 'font-bn' : 'font-sa';
+  const isMr = language === 'mr';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
   const { user } = useAuth();
   const [correctionOpen, setCorrectionOpen] = useState(false);
   const [correctionBanner, setCorrectionBanner] = useState<string | null>(null);

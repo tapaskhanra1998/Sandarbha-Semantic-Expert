@@ -3,6 +3,7 @@ import {
   canonicalizeBengaliHeadword,
   isBengaliText,
 } from './bengali.js';
+import { canonicalizeMarathiHeadword, marathiToLatin } from './marathi.js';
 import {
   canonicalizeHeadword,
   devanagariToIast,
@@ -17,8 +18,10 @@ import type {
   WordRecord,
 } from './types.js';
 
-function canonicalizeAnyHeadword(raw: string): string {
-  return isBengaliText(raw) ? canonicalizeBengaliHeadword(raw) : canonicalizeHeadword(raw);
+function canonicalizeAnyHeadword(raw: string, isMarathi = false): string {
+  if (isBengaliText(raw)) return canonicalizeBengaliHeadword(raw);
+  if (isMarathi) return canonicalizeMarathiHeadword(raw);
+  return canonicalizeHeadword(raw);
 }
 
 export function buildWordCanonicalLookup(words: WordRecord[]): {
@@ -28,8 +31,9 @@ export function buildWordCanonicalLookup(words: WordRecord[]): {
   const byWordId = new Map<string, WordRecord>();
   const byCanonicalWord = new Map<string, WordRecord>();
   for (const w of words) {
+    const isMr = w.word_id.startsWith('MW');
     byWordId.set(w.word_id, w);
-    const canon = canonicalizeAnyHeadword(w.word);
+    const canon = canonicalizeAnyHeadword(w.word, isMr);
     if (canon && !byCanonicalWord.has(canon)) {
       byCanonicalWord.set(canon, w);
     }
@@ -46,8 +50,14 @@ export function resolveCanonicalWordId(
   existingWords: WordRecord[],
   extraAllocated: Map<string, WordRecord>
 ): { wordId: string; word: string; created?: WordRecord } {
-  const isBn = isBengaliText(rawWord) || rawWordId.startsWith('BW') || existingWords.some((w) => w.word_id.startsWith('BW'));
-  const canon = canonicalizeAnyHeadword(rawWord) || rawWord.trim();
+  const isBn =
+    isBengaliText(rawWord) ||
+    rawWordId.startsWith('BW') ||
+    existingWords.some((w) => w.word_id.startsWith('BW'));
+  const isMr =
+    !isBn &&
+    (rawWordId.startsWith('MW') || existingWords.some((w) => w.word_id.startsWith('MW')));
+  const canon = canonicalizeAnyHeadword(rawWord, isMr) || rawWord.trim();
   const { byWordId, byCanonicalWord } = buildWordCanonicalLookup(existingWords);
 
   if (canon && byCanonicalWord.has(canon)) {
@@ -73,20 +83,29 @@ export function resolveCanonicalWordId(
     if (!Number.isNaN(num) && num >= nextNum) nextNum = num + 1;
   }
 
+  const prefix = isBn ? 'BW' : isMr ? 'MW' : 'W';
   const assignedId =
-    rawWordId && rawWordId !== 'W000' && rawWordId !== 'BW000' && !byWordId.has(rawWordId)
+    rawWordId &&
+    rawWordId !== 'W000' &&
+    rawWordId !== 'BW000' &&
+    rawWordId !== 'MW000' &&
+    !byWordId.has(rawWordId)
       ? rawWordId
-      : `${isBn ? 'BW' : 'W'}${String(nextNum).padStart(3, '0')}`;
+      : `${prefix}${String(nextNum).padStart(3, '0')}`;
 
   const created: WordRecord = {
     word_id: assignedId,
     word: canon || rawWord,
     transliteration: isBn
       ? bengaliToLatin(canon || rawWord)
+      : isMr
+      ? marathiToLatin(canon || rawWord)
       : devanagariToIast(canon || rawWord),
     grammar_note: rawWord || canon,
     summary_en: isBn
       ? `Polysemous Bengali entry for ${canon || rawWord}.`
+      : isMr
+      ? `Polysemous Marathi entry for ${canon || rawWord}.`
       : `Polysemous Sanskrit entry for ${canon || rawWord}.`,
   };
   if (canon) extraAllocated.set(canon, created);
