@@ -1,11 +1,11 @@
-export type CorpusLanguage = 'sa' | 'bn' | 'mr';
+export type CorpusLanguage = 'sa' | 'bn' | 'mr' | 'kn';
 
 export interface CorpusLanguageOption {
   id: CorpusLanguage;
   name: string;
   nativeName: string;
   brandScript: string;
-  scriptClass: 'font-sa' | 'font-bn' | 'font-mr';
+  scriptClass: 'font-sa' | 'font-bn' | 'font-mr' | 'font-kn';
   href: string;
   subtitle: string;
   badgeText: string;
@@ -41,6 +41,16 @@ export const CORPUS_LANGUAGES: CorpusLanguageOption[] = [
     href: '/marathi',
     subtitle: 'Marathi WordNet & Curated Lexicon',
     badgeText: 'MR',
+  },
+  {
+    id: 'kn',
+    name: 'Kannada',
+    nativeName: 'ಕನ್ನಡ',
+    brandScript: 'ಸಂದರ್ಭ',
+    scriptClass: 'font-kn',
+    href: '/kannada',
+    subtitle: 'Kannada WordNet & Curated Lexicon',
+    badgeText: 'KN',
   },
 ];
 

@@ -1,6 +1,7 @@
 import { buildInitialBengaliDataset } from '../../shared/data/bengaliDataset.js';
 import { buildInitialEditorialDataset } from '../../shared/data/defaultDataset.js';
 import { buildInitialMarathiDataset } from '../../shared/data/marathiDataset.js';
+import { buildInitialKannadaDataset } from '../../shared/data/kannadaDataset.js';
 import { validateAndParseCsvImport } from '../../shared/csvParser.js';
 import {
   toGoogleSheetsCsvExportUrl,
@@ -27,6 +28,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
         ? buildInitialBengaliDataset()
         : lang === 'mr'
         ? buildInitialMarathiDataset()
+        : lang === 'kn'
+        ? buildInitialKannadaDataset()
         : buildInitialEditorialDataset();
 
     let csvText = typeof req.body?.csvText === 'string' ? req.body.csvText : '';

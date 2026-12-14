@@ -17,7 +17,7 @@ interface PronounceButtonProps {
   speechKey: string;
   text: string;
   transliteration?: string;
-  language?: 'sa' | 'bn' | 'mr';
+  language?: 'sa' | 'bn' | 'mr' | 'kn';
   label?: string;
   size?: 'sm' | 'md';
   variant?: 'primary' | 'subtle';
@@ -42,7 +42,14 @@ export function PronounceButton({
   const isCachedOrLast =
     speech.lastPlayedKey === speechKey || speech.cachedKeys.includes(speechKey);
   const showReplay = isSpeaking || isPaused || isCachedOrLast;
-  const langLabel = language === 'bn' ? 'Bengali' : language === 'mr' ? 'Marathi' : 'Sanskrit';
+  const langLabel =
+    language === 'bn'
+      ? 'Bengali'
+      : language === 'mr'
+      ? 'Marathi'
+      : language === 'kn'
+      ? 'Kannada'
+      : 'Sanskrit';
 
   const sizeClasses =
     size === 'sm'
@@ -119,7 +126,7 @@ export function PronounceButton({
 
 interface VoiceSettingsControlProps {
   compact?: boolean;
-  language?: 'sa' | 'bn' | 'mr';
+  language?: 'sa' | 'bn' | 'mr' | 'kn';
 }
 
 const GEMINI_VOICES: { id: GeminiVoiceName; label: string }[] = [
@@ -134,8 +141,15 @@ export function VoiceSettingsControl({
   language = 'sa',
 }: VoiceSettingsControlProps) {
   const speech = useSpeechEngineState();
-  const isBnOrMr = language === 'bn' || language === 'mr';
-  const langLabel = language === 'bn' ? 'Bengali' : language === 'mr' ? 'Marathi' : 'Sanskrit';
+  const isIndicGeminiOrDevice = language === 'bn' || language === 'mr' || language === 'kn';
+  const langLabel =
+    language === 'bn'
+      ? 'Bengali'
+      : language === 'mr'
+      ? 'Marathi'
+      : language === 'kn'
+      ? 'Kannada'
+      : 'Sanskrit';
   const usingGemini = speech.enginePreference === 'gemini' && speech.geminiConfigured === true;
   const usingBrowser = speech.enginePreference === 'browser';
 
@@ -144,6 +158,8 @@ export function VoiceSettingsControl({
       ? speech.bengaliBrowserVoiceLang
       : language === 'mr'
       ? speech.marathiBrowserVoiceLang
+      : language === 'kn'
+      ? speech.kannadaBrowserVoiceLang
       : speech.browserVoiceLang;
 
   return (
@@ -180,7 +196,7 @@ export function VoiceSettingsControl({
 
       {!compact && (
         <div className="inline-flex flex-wrap items-center gap-1.5">
-          {isBnOrMr ? (
+          {isIndicGeminiOrDevice ? (
             <select
               aria-label={`${langLabel} pronunciation voice engine`}
               value={
@@ -235,7 +251,7 @@ export function VoiceSettingsControl({
             </select>
           )}
 
-          {!isBnOrMr && !usingBrowser && !usingGemini && (
+          {!isIndicGeminiOrDevice && !usingBrowser && !usingGemini && (
             <span className="font-mono-tabular text-[11px] text-slate-500">
               Model: gnumanth/sanskrit-tts-wasm
               {speech.vagdhenuBackend ? ` (${speech.vagdhenuBackend.toUpperCase()})` : ''}
@@ -244,7 +260,7 @@ export function VoiceSettingsControl({
         </div>
       )}
 
-      {!compact && (usingBrowser || (isBnOrMr && !speech.geminiConfigured)) && activeBrowserLang && (
+      {!compact && (usingBrowser || (isIndicGeminiOrDevice && !speech.geminiConfigured)) && activeBrowserLang && (
         <span className="font-mono-tabular text-[11px] text-slate-500">
           Voice: {langLabel} ({activeBrowserLang})
         </span>
@@ -253,9 +269,20 @@ export function VoiceSettingsControl({
   );
 }
 
-export function SpeechErrorBanner({ language = 'sa' }: { language?: 'sa' | 'bn' | 'mr' }) {
+export function SpeechErrorBanner({
+  language = 'sa',
+}: {
+  language?: 'sa' | 'bn' | 'mr' | 'kn';
+}) {
   const speech = useSpeechEngineState();
-  const langLabel = language === 'bn' ? 'Bengali' : language === 'mr' ? 'Marathi' : 'Sanskrit';
+  const langLabel =
+    language === 'bn'
+      ? 'Bengali'
+      : language === 'mr'
+      ? 'Marathi'
+      : language === 'kn'
+      ? 'Kannada'
+      : 'Sanskrit';
 
   if (speech.phase === 'loading' && speech.vagdhenuProgress && language === 'sa') {
     const pct = Math.max(0, Math.min(100, Math.round(speech.vagdhenuProgress.progress)));

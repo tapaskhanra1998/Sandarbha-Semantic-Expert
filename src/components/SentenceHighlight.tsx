@@ -14,7 +14,13 @@ export function SentenceHighlight({
   language = 'sa',
 }: SentenceHighlightProps) {
   const scriptFont =
-    language === 'bn' ? 'font-bn' : language === 'mr' ? 'font-mr' : 'font-sa';
+    language === 'bn'
+      ? 'font-bn'
+      : language === 'mr'
+      ? 'font-mr'
+      : language === 'kn'
+      ? 'font-kn'
+      : 'font-sa';
 
   if (!target) {
     return <span className={`${scriptFont} ${className}`}>{sentence}</span>;

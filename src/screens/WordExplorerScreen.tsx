@@ -43,7 +43,8 @@ export function WordExplorerScreen({
 }: WordExplorerScreenProps) {
   const isBn = language === 'bn';
   const isMr = language === 'mr';
-  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
+  const isKn = language === 'kn';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : isKn ? 'font-kn' : 'font-sa';
   const { user } = useAuth();
   const [search, setSearch] = useState(initialSearch);
   const [sourceFilter, setSourceFilter] = useState<'All' | SourceName>('All');
@@ -116,6 +117,8 @@ export function WordExplorerScreen({
         ? ['Curated Bengali', 'Bengali WordNet']
         : isMr
         ? ['Curated Marathi', 'Marathi WordNet']
+        : isKn
+        ? ['Curated Kannada', 'Kannada WordNet']
         : ['Amarakosha', 'Sanskrit WordNet'];
       const sourcesSet = new Set<string>(defaultSources);
 
@@ -133,12 +136,25 @@ export function WordExplorerScreen({
           countsMap.set(m.word_id, c);
         }
         if (
-          m.source_name === (isBn ? 'Curated Bengali' : isMr ? 'Curated Marathi' : 'Amarakosha')
+          m.source_name ===
+          (isBn
+            ? 'Curated Bengali'
+            : isMr
+            ? 'Curated Marathi'
+            : isKn
+            ? 'Curated Kannada'
+            : 'Amarakosha')
         ) {
           c.primary += 1;
         } else if (
           m.source_name ===
-          (isBn ? 'Bengali WordNet' : isMr ? 'Marathi WordNet' : 'Sanskrit WordNet')
+          (isBn
+            ? 'Bengali WordNet'
+            : isMr
+            ? 'Marathi WordNet'
+            : isKn
+            ? 'Kannada WordNet'
+            : 'Sanskrit WordNet')
         ) {
           c.wn += 1;
         } else {
@@ -164,7 +180,7 @@ export function WordExplorerScreen({
         mcqCountByWord: qCountMap,
         mcqsByWord: qListMap,
       };
-    }, [meanings, verifiedMcqs, isBn, isMr]);
+    }, [meanings, verifiedMcqs, isBn, isMr, isKn]);
 
   const filteredWords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -240,6 +256,8 @@ export function WordExplorerScreen({
               ? 'Bengali Word Explorer'
               : isMr
               ? 'Marathi Word Explorer'
+              : isKn
+              ? 'Kannada Word Explorer'
               : 'Sanskrit Word Explorer'}
           </h1>
           <p className="mt-1 text-sm text-slate-600">
@@ -247,6 +265,8 @@ export function WordExplorerScreen({
               ? 'Inspect verified polysemous senses from Bengali WordNet, Curated Bengali lexicon, and imported glossaries.'
               : isMr
               ? 'Inspect verified polysemous senses from Marathi WordNet, Curated Marathi lexicon, and imported glossaries.'
+              : isKn
+              ? 'Inspect verified polysemous senses from Kannada WordNet, Curated Kannada lexicon, and imported glossaries.'
               : 'Inspect verified polysemous senses from Amarakosha, Sanskrit WordNet, and imported koshas.'}
           </p>
         </div>
@@ -263,6 +283,8 @@ export function WordExplorerScreen({
                 ? 'Filter by Bengali script, transliteration, gloss, or synset...'
                 : isMr
                 ? 'Filter by Marathi Devanagari, transliteration, gloss, or synset...'
+                : isKn
+                ? 'Filter by Kannada script, transliteration, gloss, or synset...'
                 : 'Filter by Devanagari, IAST, gloss, or synset...'
             }
             aria-label={
@@ -270,6 +292,8 @@ export function WordExplorerScreen({
                 ? 'Filter Bengali words'
                 : isMr
                 ? 'Filter Marathi words'
+                : isKn
+                ? 'Filter Kannada words'
                 : 'Filter Sanskrit words'
             }
             className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
@@ -281,7 +305,7 @@ export function WordExplorerScreen({
       <div className="flex lg:hidden items-center gap-2 overflow-x-auto pb-1">
         {visibleWords.length === 0 ? (
           <p className="text-xs text-slate-500">
-            No matching {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} words found.
+            No matching {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'} words found.
           </p>
         ) : (
           <>
@@ -322,12 +346,12 @@ export function WordExplorerScreen({
           <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
             <div className="border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs font-medium text-slate-600 flex items-center justify-between">
               <span>Headwords ({filteredWords.length.toLocaleString()})</span>
-              <span>{isBn || isMr ? 'Curated · WordNet' : 'Amarakosha · WordNet'}</span>
+              <span>{isBn || isMr || isKn ? 'Curated · WordNet' : 'Amarakosha · WordNet'}</span>
             </div>
             {visibleWords.length === 0 ? (
               <div className="p-6 text-center text-sm text-slate-500">
-                No matching {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} words found for &ldquo;
-                {search}&rdquo;.
+                No matching {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'}{' '}
+                words found for &ldquo;{search}&rdquo;.
               </div>
             ) : (
               <div className="divide-y divide-slate-100 max-h-[560px] overflow-y-auto">
@@ -353,7 +377,8 @@ export function WordExplorerScreen({
                         <span className="font-mono-tabular text-xs text-slate-400">{w.word_id}</span>
                       </div>
                       <p className="mt-1 font-mono-tabular text-xs text-slate-500">
-                        {isBn || isMr ? 'Curated' : 'Amarakosha'}: {c.primary} · WordNet: {c.wn}
+                        {isBn || isMr || isKn ? 'Curated' : 'Amarakosha'}: {c.primary} · WordNet:{' '}
+                        {c.wn}
                         {c.other > 0 ? ` · Custom: ${c.other}` : ''}
                       </p>
                     </button>
@@ -403,6 +428,8 @@ export function WordExplorerScreen({
                             ? 'Listen (Bengali)'
                             : isMr
                             ? 'Listen (Marathi)'
+                            : isKn
+                            ? 'Listen (Kannada)'
                             : 'Listen (Indic)'
                         }
                         size="md"
@@ -513,10 +540,12 @@ export function WordExplorerScreen({
                                 ? 'Verse'
                                 : entry.source_name === 'Sanskrit WordNet' ||
                                   entry.source_name === 'Bengali WordNet' ||
-                                  entry.source_name === 'Marathi WordNet'
+                                  entry.source_name === 'Marathi WordNet' ||
+                                  entry.source_name === 'Kannada WordNet'
                                 ? 'Synset'
                                 : entry.source_name === 'Curated Bengali' ||
-                                  entry.source_name === 'Curated Marathi'
+                                  entry.source_name === 'Curated Marathi' ||
+                                  entry.source_name === 'Curated Kannada'
                                 ? 'Core'
                                 : 'Ref'}{' '}
                               {entry.source_ref}

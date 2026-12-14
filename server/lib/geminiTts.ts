@@ -46,7 +46,7 @@ export interface TtsSynthesisInput {
   transliteration?: string;
   slow?: boolean;
   voice?: string;
-  language?: 'sa' | 'bn' | 'mr';
+  language?: 'sa' | 'bn' | 'mr' | 'kn';
 }
 
 export type TtsSynthesisResult =
@@ -56,10 +56,17 @@ export type TtsSynthesisResult =
 export async function synthesizeIndicSanskritSpeech(
   input: TtsSynthesisInput
 ): Promise<TtsSynthesisResult> {
-  const language: 'sa' | 'bn' | 'mr' =
-    input.language === 'bn' ? 'bn' : input.language === 'mr' ? 'mr' : 'sa';
+  const language: 'sa' | 'bn' | 'mr' | 'kn' =
+    input.language === 'bn'
+      ? 'bn'
+      : input.language === 'mr'
+      ? 'mr'
+      : input.language === 'kn'
+      ? 'kn'
+      : 'sa';
   const isBengali = language === 'bn';
   const isMarathi = language === 'mr';
+  const isKannada = language === 'kn';
   const ttsAi = getTtsClient();
   if (!ttsAi) {
     return {
@@ -69,6 +76,8 @@ export async function synthesizeIndicSanskritSpeech(
         ? 'Server Gemini Bengali TTS is unavailable (GEMINI_API_KEY not configured). Using Device Bengali Voice.'
         : isMarathi
         ? 'Server Gemini Marathi TTS is unavailable (GEMINI_API_KEY not configured). Using Device Marathi Voice.'
+        : isKannada
+        ? 'Server Gemini Kannada TTS is unavailable (GEMINI_API_KEY not configured). Using Device Kannada Voice.'
         : 'Server Gemini Sanskrit TTS is unavailable (GEMINI_API_KEY not configured). Using Device Sanskrit Phonetic Voice.',
     };
   }
@@ -83,6 +92,8 @@ export async function synthesizeIndicSanskritSpeech(
         ? 'Bengali text is required for pronunciation.'
         : isMarathi
         ? 'Marathi text is required for pronunciation.'
+        : isKannada
+        ? 'Kannada text is required for pronunciation.'
         : 'Sanskrit text is required for pronunciation.',
     };
   }
@@ -115,6 +126,8 @@ export async function synthesizeIndicSanskritSpeech(
       ? 'Speak slowly and clearly for Bengali learners, pausing naturally at phrase boundaries.'
       : isMarathi
       ? 'Speak slowly and clearly for Marathi learners, pausing naturally at phrase boundaries.'
+      : isKannada
+      ? 'Speak slowly and clearly for Kannada learners, pausing naturally at phrase boundaries.'
       : 'Speak slowly and deliberately for Sanskrit learners, pausing slightly at word and sandhi boundaries.'
     : 'Speak at a calm, measured, natural scholarly cadence.';
 
@@ -129,6 +142,12 @@ export async function synthesizeIndicSanskritSpeech(
         'Native Standard Marathi (प्रमाण मराठी / mr-IN) scholar reading pure Marathi Devanagari — NOT Hindi.',
         paceInstruction,
         'Articulate authentic Marathi phonology: clear retroflex lateral ळ (ḷ), distinction between dental vs retroflex stops, Marathi alveolar/palatal affricates च/ज/झ, pronounce ज्ञ strictly as Marathi dnya (never Hindi gya), natural Marathi word-final schwa deletion where appropriate, crisp anusvāra (ं), and authentic Marathi cadence.',
+      ].join(' ')
+    : isKannada
+    ? [
+        'Native Standard Kannada (ಶಿಷ್ಟ ಕನ್ನಡ / kn-IN) scholar reading pure Kannada script — NOT Hindi, Telugu, or Tamil.',
+        paceInstruction,
+        'Articulate authentic Kannada phonology: clearly distinguish short vs long vowels (ಎ vs ಏ, ಒ vs ಓ, ಅ vs ಆ), maintain full word-final vowels (-ಉ, -ಅ, -ಇ, -ಎ) without schwa deletion, crisp retroflex stops and retroflex lateral ಳ (ḷ), distinct aspirated stops (ಖ, ಘ, ಥ, ಧ, ಭ), anusvāra (ಂ), and clear Mysuru–Bengaluru scholarly cadence.',
       ].join(' ')
     : [
         'Classical Sanskrit (sa-IN) scholar reading pure Sanskrit Devanagari — NOT Hindi.',

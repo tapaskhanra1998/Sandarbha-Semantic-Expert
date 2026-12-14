@@ -27,6 +27,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  Users,
   XCircle,
 } from 'lucide-react';
 import { validateAndParseCsvImport } from '../../shared/csvParser.js';
@@ -45,6 +46,7 @@ import type {
   EditorialDataset,
   HydratedMcq,
   ImportValidationResult,
+  LearnerAttempt,
   MeaningRecord,
   ReviewRecord,
   SourceName,
@@ -53,15 +55,26 @@ import type {
   WordCorrectionStatus,
 } from '../../shared/types.js';
 import { isBengaliText } from '../../shared/bengali.js';
+import { isKannadaText } from '../../shared/kannada.js';
 import type { CorpusLanguage } from '../types/app.js';
-import { db, handleFirestoreError, OperationType } from '../firebase.js';
+import {
+  db,
+  handleFirestoreError,
+  isAuthorizedAdminEmail,
+  OperationType,
+} from '../firebase.js';
 import { useAuth } from '../contexts/AuthContext.js';
-import { formatShortDateTime, parseWordCorrectionDoc } from '../utils/corrections.js';
+import {
+  formatShortDateTime,
+  parseWordCorrectionDoc,
+  timestampToIso,
+} from '../utils/corrections.js';
 
 export type SheetTab =
   | 'Corrections'
   | 'Review'
   | 'ReviewsLog'
+  | 'Users'
   | 'MCQs'
   | 'Words'
   | 'Meanings'
@@ -73,6 +86,7 @@ interface DatasetAdminScreenProps {
   sanskritDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
   bengaliDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
   marathiDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
+  kannadaDataset: EditorialDataset & { hydratedMcqs: HydratedMcq[] };
   onRefreshDataset: (
     lang: CorpusLanguage,
     next: EditorialDataset & { hydratedMcqs: HydratedMcq[] }
@@ -88,6 +102,19 @@ BQ011,BW001,অর্থ,artha,অর্থ,শব্দটির সঠিক �
 
 const SAMPLE_MARATHI_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
 MQ011,MW001,अर्थ,artha,अर्थ,शब्दकोशात या कठीण शब्दाचा नेमका अर्थ दिला आहे.,The exact meaning of this difficult word is given in the dictionary.,Lexical meaning / sense,Money / wealth,Purpose / aim,Half portion,0,Foundational,Curated Marathi,Core-Lexicon-11,शब्दकोशात … शब्दाचा … अर्थ,in the dictionary ... word's meaning,Genitive शब्दाचा (of the word) + locative शब्दकोशात (in dictionary) specify lexical sense.,Combined with शब्दकोशात (in the dictionary) and शब्दाचा (of the word) it denotes lexical meaning.,pending`;
+
+const SAMPLE_KANNADA_MCQ_CSV = `mcq_id,word_id,word,transliteration,target_word,sentence_sa,translation_en,option_a,option_b,option_c,option_d,correct_index,difficulty,source_name,source_ref,context_clue_sa,context_clue_en,grammatical_clue,why_correct,verification_status
+KQ011,KW001,ಅರ್ಥ,artha,ಅರ್ಥವನ್ನು,ನಿಘಂಟಿನಲ್ಲಿ ಈ ಕಠಿಣ ಪದದ ನಿಖರವಾದ ಅರ್ಥವನ್ನು ನೀಡಲಾಗಿದೆ.,The exact meaning of this difficult word is given in the dictionary.,Lexical meaning / sense,Money / wealth,Purpose / aim,Half portion,0,Foundational,Curated Kannada,Core-Lexicon-11,ನಿಘಂಟಿನಲ್ಲಿ … ಪದದ … ಅರ್ಥವನ್ನು,in dictionary ... of the word ... meaning,Genitive ಪದದ (of the word) + locative ನಿಘಂಟಿನಲ್ಲಿ (in dictionary) specify lexical sense.,Combined with ನಿಘಂಟಿನಲ್ಲಿ (in the dictionary) and ಪದದ (of the word) it denotes lexical meaning.,pending`;
+
+interface RegisteredUserRecord {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  createdAtIso?: string;
+  updatedAtIso?: string;
+  isAdmin: boolean;
+}
 
 interface SavedSnapshotMeta {
   snapshot_id: string;
@@ -219,6 +246,24 @@ function isMarathiCorrection(c: WordCorrectionRecord): boolean {
   return false;
 }
 
+function isKannadaCorrection(c: WordCorrectionRecord): boolean {
+  if (
+    c.word_id.startsWith('KW') ||
+    (c.mcq_id ?? '').startsWith('KQ') ||
+    c.entry_id.startsWith('CK') ||
+    c.entry_id.startsWith('KWN')
+  ) {
+    return true;
+  }
+  if (c.sourceName === 'Curated Kannada' || c.sourceName === 'Kannada WordNet') return true;
+  return (
+    isKannadaText(c.word) ||
+    isKannadaText(c.originalHeadword) ||
+    isKannadaText(c.suggestedExampleSa) ||
+    isKannadaText(c.originalExampleSa)
+  );
+}
+
 interface CorrectionDiffField {
   label: string;
   before: string;
@@ -229,7 +274,8 @@ interface CorrectionDiffField {
 function getCorrectionDiffs(c: WordCorrectionRecord): CorrectionDiffField[] {
   const isBn = isBengaliCorrection(c);
   const isMr = isMarathiCorrection(c);
-  const langLabel = isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit';
+  const isKn = isKannadaCorrection(c);
+  const langLabel = isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit';
   const diffs: CorrectionDiffField[] = [];
   if (c.targetType === 'sentence_mcq') {
     const origTarget = c.originalTargetWord || c.originalHeadword;
@@ -325,6 +371,7 @@ export function DatasetAdminScreen({
   sanskritDataset,
   bengaliDataset,
   marathiDataset,
+  kannadaDataset,
   onRefreshDataset,
   initialTab = 'Corrections',
 }: DatasetAdminScreenProps) {
@@ -335,11 +382,26 @@ export function DatasetAdminScreen({
       ? bengaliDataset
       : adminLanguage === 'mr'
       ? marathiDataset
+      : adminLanguage === 'kn'
+      ? kannadaDataset
       : sanskritDataset;
   const isBnCorpus = adminLanguage === 'bn';
   const isMrCorpus = adminLanguage === 'mr';
-  const scriptFont = isBnCorpus ? 'font-bn' : isMrCorpus ? 'font-mr' : 'font-sa';
-  const langLabel = isBnCorpus ? 'Bengali' : isMrCorpus ? 'Marathi' : 'Sanskrit';
+  const isKnCorpus = adminLanguage === 'kn';
+  const scriptFont = isBnCorpus
+    ? 'font-bn'
+    : isMrCorpus
+    ? 'font-mr'
+    : isKnCorpus
+    ? 'font-kn'
+    : 'font-sa';
+  const langLabel = isBnCorpus
+    ? 'Bengali'
+    : isMrCorpus
+    ? 'Marathi'
+    : isKnCorpus
+    ? 'Kannada'
+    : 'Sanskrit';
 
   const [activeSheet, setActiveSheet] = useState<SheetTab>(initialTab);
   const [reviewFilter, setReviewFilter] = useState<'all' | VerificationStatus>('pending');
@@ -365,6 +427,14 @@ export function DatasetAdminScreen({
   const [correctionDrafts, setCorrectionDrafts] = useState<Record<string, CorrectionDraft>>({});
   const [correctionBusyId, setCorrectionBusyId] = useState<string | null>(null);
 
+  const [registeredUsers, setRegisteredUsers] = useState<RegisteredUserRecord[]>([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+  const [usersError, setUsersError] = useState<string | null>(null);
+  const [selectedUser, setSelectedUser] = useState<RegisteredUserRecord | null>(null);
+  const [selectedUserAttempts, setSelectedUserAttempts] = useState<LearnerAttempt[]>([]);
+  const [attemptsLoading, setAttemptsLoading] = useState(false);
+  const [attemptsError, setAttemptsError] = useState<string | null>(null);
+
   useEffect(() => {
     setAdminLanguage(language);
   }, [language]);
@@ -386,7 +456,11 @@ export function DatasetAdminScreen({
   const pendingSaCorrections = useMemo(
     () =>
       corrections.filter(
-        (c) => !isBengaliCorrection(c) && !isMarathiCorrection(c) && c.status === 'pending'
+        (c) =>
+          !isBengaliCorrection(c) &&
+          !isMarathiCorrection(c) &&
+          !isKannadaCorrection(c) &&
+          c.status === 'pending'
       ).length,
     [corrections]
   );
@@ -398,6 +472,10 @@ export function DatasetAdminScreen({
     () => corrections.filter((c) => isMarathiCorrection(c) && c.status === 'pending').length,
     [corrections]
   );
+  const pendingKnCorrections = useMemo(
+    () => corrections.filter((c) => isKannadaCorrection(c) && c.status === 'pending').length,
+    [corrections]
+  );
   const corpusCorrections = useMemo(
     () =>
       corrections.filter((c) =>
@@ -405,9 +483,11 @@ export function DatasetAdminScreen({
           ? isBengaliCorrection(c)
           : isMrCorpus
           ? isMarathiCorrection(c)
-          : !isBengaliCorrection(c) && !isMarathiCorrection(c)
+          : isKnCorpus
+          ? isKannadaCorrection(c)
+          : !isBengaliCorrection(c) && !isMarathiCorrection(c) && !isKannadaCorrection(c)
       ),
-    [corrections, isBnCorpus, isMrCorpus]
+    [corrections, isBnCorpus, isMrCorpus, isKnCorpus]
   );
 
   const verifiedMcqCount = dataset.mcqs.filter((q) => q.verification_status === 'verified').length;
@@ -520,12 +600,87 @@ export function DatasetAdminScreen({
     };
   }, [user, adminLanguage]);
 
+  const loadRegisteredUsers = async () => {
+    if (!user?.emailVerified) return;
+    setUsersLoading(true);
+    setUsersError(null);
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+      const loaded: RegisteredUserRecord[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const email = String(d.email ?? '');
+        loaded.push({
+          uid: String(d.uid ?? docSnap.id),
+          email,
+          displayName: String(d.displayName ?? (email.split('@')[0] || 'Learner')),
+          photoURL: typeof d.photoURL === 'string' ? d.photoURL : undefined,
+          createdAtIso: timestampToIso(d.createdAt),
+          updatedAtIso: timestampToIso(d.updatedAt),
+          isAdmin: isAuthorizedAdminEmail(email),
+        });
+      });
+      loaded.sort((a, b) => {
+        if (a.isAdmin !== b.isAdmin) return a.isAdmin ? -1 : 1;
+        return (b.updatedAtIso ?? b.createdAtIso ?? '').localeCompare(
+          a.updatedAtIso ?? a.createdAtIso ?? ''
+        );
+      });
+      setRegisteredUsers(loaded);
+    } catch (err) {
+      setUsersError(captureFirestoreError(err, OperationType.LIST, 'users'));
+    } finally {
+      setUsersLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!user?.emailVerified) return;
+    void loadRegisteredUsers();
+  }, [user]);
+
+  const handleInspectUser = async (target: RegisteredUserRecord) => {
+    setSelectedUser(target);
+    setSelectedUserAttempts([]);
+    setAttemptsError(null);
+    setAttemptsLoading(true);
+    const path = `users/${target.uid}/attempts`;
+    try {
+      const snap = await getDocs(query(collection(db, path), limit(100)));
+      const loaded: LearnerAttempt[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        loaded.push({
+          attempt_id: String(d.attempt_id ?? docSnap.id),
+          mcq_id: String(d.mcq_id ?? ''),
+          word_id: String(d.word_id ?? ''),
+          selected_index: Number(d.selected_index ?? 0),
+          correct_index: Number(d.correct_index ?? 0),
+          is_correct: Boolean(d.is_correct),
+          timestamp: String(d.timestamp ?? ''),
+        });
+      });
+      loaded.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      setSelectedUserAttempts(loaded);
+    } catch (err) {
+      setAttemptsError(captureFirestoreError(err, OperationType.LIST, path));
+    } finally {
+      setAttemptsLoading(false);
+    }
+  };
+
   const saveProcessedSnapshot = async (targetDataset: EditorialDataset, note: string) => {
     if (!user || !user.email) return;
     setSavingSnapshot(true);
     try {
       const m = buildAdminDatasetManifest(targetDataset, adminLanguage);
-      const snapshotPrefix = isBnCorpus ? 'SNAP_BN_' : isMrCorpus ? 'SNAP_MR_' : 'SNAP_';
+      const snapshotPrefix = isBnCorpus
+        ? 'SNAP_BN_'
+        : isMrCorpus
+        ? 'SNAP_MR_'
+        : isKnCorpus
+        ? 'SNAP_KN_'
+        : 'SNAP_';
       const snapshotId = `${snapshotPrefix}${Date.now()}`;
       const record = {
         snapshot_id: snapshotId,
@@ -1515,6 +1670,36 @@ export function DatasetAdminScreen({
     );
   }, [dataset.explanations, searchLower]);
 
+  const filteredUsers = useMemo(() => {
+    if (!searchLower) return registeredUsers;
+    return registeredUsers.filter(
+      (u) =>
+        u.displayName.toLowerCase().includes(searchLower) ||
+        u.email.toLowerCase().includes(searchLower) ||
+        u.uid.toLowerCase().includes(searchLower) ||
+        (u.isAdmin ? 'admin' : 'learner').includes(searchLower)
+    );
+  }, [registeredUsers, searchLower]);
+
+  const correctionsCountByUid = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const c of corrections) {
+      if (c.submittedByUid) {
+        map.set(c.submittedByUid, (map.get(c.submittedByUid) ?? 0) + 1);
+      }
+    }
+    return map;
+  }, [corrections]);
+
+  const selectedUserCorrections = useMemo(() => {
+    if (!selectedUser) return [];
+    return corrections.filter(
+      (c) =>
+        c.submittedByUid === selectedUser.uid ||
+        c.submittedByEmail.toLowerCase() === selectedUser.email.toLowerCase()
+    );
+  }, [corrections, selectedUser]);
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
@@ -1526,12 +1711,12 @@ export function DatasetAdminScreen({
             Dataset Management &amp; Editorial Review (Admin)
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Review &amp; permit pending word/sentence corrections, audit reviewer decisions, and manage all 6 relational sheets.
+            Review &amp; permit pending word/sentence corrections, inspect registered users &amp; activity, and manage all 6 relational sheets.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1">
+          <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
             <button
               type="button"
               onClick={() => {
@@ -1589,6 +1774,26 @@ export function DatasetAdminScreen({
               {pendingMrCorrections > 0 && (
                 <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
                   {pendingMrCorrections}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAdminLanguage('kn');
+                setValidation(null);
+                setRowLimit(40);
+              }}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                adminLanguage === 'kn'
+                  ? 'bg-white text-[#1E40AF] shadow-sm font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Kannada Corpus
+              {pendingKnCorrections > 0 && (
+                <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
+                  {pendingKnCorrections}
                 </span>
               )}
             </button>
@@ -1734,6 +1939,7 @@ export function DatasetAdminScreen({
                 'Corrections',
                 'Review',
                 'ReviewsLog',
+                'Users',
                 'MCQs',
                 'Words',
                 'Meanings',
@@ -1748,6 +1954,8 @@ export function DatasetAdminScreen({
                   ? 'Pending & Review Queue'
                   : tab === 'ReviewsLog'
                   ? 'Audit / Reviews Log'
+                  : tab === 'Users'
+                  ? 'Users & Activity'
                   : tab;
               return (
                 <button
@@ -1763,6 +1971,7 @@ export function DatasetAdminScreen({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
+                  {tab === 'Users' && <Users className="h-3.5 w-3.5 text-[#1E40AF]" />}
                   <span>{label}</span>
                   {tab === 'Corrections' && pendingCorrectionsCount > 0 && (
                     <span className="inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-amber-900">
@@ -1774,13 +1983,18 @@ export function DatasetAdminScreen({
                       {pendingReviewCount}
                     </span>
                   )}
+                  {tab === 'Users' && registeredUsers.length > 0 && (
+                    <span className="inline-flex items-center rounded bg-slate-200 px-1.5 py-0.5 font-mono-tabular text-[11px] font-semibold text-slate-800">
+                      {registeredUsers.length}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-56">
+            <div className="relative w-56 sm:w-64">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -1789,7 +2003,11 @@ export function DatasetAdminScreen({
                   setSheetSearch(e.target.value);
                   setRowLimit(40);
                 }}
-                placeholder="Filter by word, ID, raiser, or reviewer…"
+                placeholder={
+                  activeSheet === 'Users'
+                    ? 'Search user name, email, role, or UID…'
+                    : 'Filter by word, ID, raiser, or reviewer…'
+                }
                 aria-label="Filter editorial rows"
                 className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
               />
@@ -2661,10 +2879,333 @@ export function DatasetAdminScreen({
           </div>
         )}
 
+        {/* Registered Users & Learner Activity Directory (Admin Only) */}
+        {activeSheet === 'Users' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-lg border border-slate-200 bg-white p-4">
+                <p className="text-xs text-slate-500">Registered Users</p>
+                <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
+                  {registeredUsers.length.toLocaleString()}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4">
+                <p className="text-xs text-slate-500">Administrators</p>
+                <p className="mt-1 font-mono-tabular text-xl font-semibold text-[#1E40AF]">
+                  {registeredUsers.filter((u) => u.isAdmin).length.toLocaleString()}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4">
+                <p className="text-xs text-slate-500">Learners</p>
+                <p className="mt-1 font-mono-tabular text-xl font-semibold text-emerald-700">
+                  {registeredUsers.filter((u) => !u.isAdmin).length.toLocaleString()}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 bg-white p-4 flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs text-slate-500">Total Corrections</p>
+                  <p className="mt-1 font-mono-tabular text-xl font-semibold text-slate-900">
+                    {corrections.length.toLocaleString()}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={usersLoading}
+                  onClick={() => void loadRegisteredUsers()}
+                  className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                >
+                  {usersLoading ? 'Loading…' : 'Refresh'}
+                </button>
+              </div>
+            </div>
+
+            {usersError && (
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-900">
+                Could not load registered users: {usersError}
+              </p>
+            )}
+
+            {/* Selected User Activity Inspector */}
+            {selectedUser && (
+              <div className="rounded-xl border border-[#93C5FD] bg-white p-5 space-y-4 shadow-2xs">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 pb-3">
+                  <div className="flex items-center gap-3">
+                    {selectedUser.photoURL ? (
+                      <img
+                        src={selectedUser.photoURL}
+                        alt={selectedUser.displayName}
+                        className="h-10 w-10 rounded-full object-cover border border-slate-200"
+                      />
+                    ) : (
+                      <span className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#0F1E4A] text-sm font-semibold text-white">
+                        {(selectedUser.displayName || selectedUser.email || 'U')
+                          .charAt(0)
+                          .toUpperCase()}
+                      </span>
+                    )}
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          {selectedUser.displayName}
+                        </h3>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            selectedUser.isAdmin
+                              ? 'bg-[#EEF2FF] text-[#1E40AF]'
+                              : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {selectedUser.isAdmin ? 'Admin' : 'Learner'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600">{selectedUser.email}</p>
+                      <p className="font-mono-tabular text-[11px] text-slate-400">
+                        UID: {selectedUser.uid}
+                        {selectedUser.createdAtIso
+                          ? ` · Joined ${formatShortDateTime(selectedUser.createdAtIso)}`
+                          : ''}
+                        {selectedUser.updatedAtIso
+                          ? ` · Last Active ${formatShortDateTime(selectedUser.updatedAtIso)}`
+                          : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedUser(null);
+                      setSelectedUserAttempts([]);
+                      setAttemptsError(null);
+                    }}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Close Inspector
+                  </button>
+                </div>
+
+                {attemptsError && (
+                  <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-900">
+                    Could not load attempts: {attemptsError}
+                  </p>
+                )}
+
+                {attemptsLoading ? (
+                  <p className="text-xs text-slate-500">Loading quiz activity for {selectedUser.email}…</p>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                          Quiz Attempts ({selectedUserAttempts.length})
+                        </h4>
+                        {selectedUserAttempts.length > 0 && (
+                          <span className="font-mono-tabular text-xs font-semibold text-emerald-700">
+                            {Math.round(
+                              (selectedUserAttempts.filter((a) => a.is_correct).length /
+                                selectedUserAttempts.length) *
+                                100
+                            )}
+                            % Accuracy (
+                            {selectedUserAttempts.filter((a) => a.is_correct).length}/
+                            {selectedUserAttempts.length})
+                          </span>
+                        )}
+                      </div>
+                      {selectedUserAttempts.length === 0 ? (
+                        <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+                          No quiz attempts recorded yet for this account.
+                        </p>
+                      ) : (
+                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200">
+                          {selectedUserAttempts.slice(0, 30).map((att) => {
+                            const edLabel = att.mcq_id.startsWith('BQ')
+                              ? 'Bengali'
+                              : att.mcq_id.startsWith('MQ')
+                              ? 'Marathi'
+                              : att.mcq_id.startsWith('KQ')
+                              ? 'Kannada'
+                              : 'Sanskrit';
+                            return (
+                              <div
+                                key={att.attempt_id}
+                                className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {att.is_correct ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0" />
+                                  )}
+                                  <span className="font-mono-tabular font-medium text-slate-800">
+                                    {att.mcq_id}
+                                  </span>
+                                  <span className="text-slate-500">
+                                    {att.word_id} · {edLabel}
+                                  </span>
+                                </div>
+                                <span className="font-mono-tabular text-[11px] text-slate-400 shrink-0">
+                                  {formatShortDateTime(att.timestamp) || att.timestamp}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600">
+                        Submitted Corrections ({selectedUserCorrections.length})
+                      </h4>
+                      {selectedUserCorrections.length === 0 ? (
+                        <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+                          No lexicon or sentence corrections submitted by this user.
+                        </p>
+                      ) : (
+                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200">
+                          {selectedUserCorrections.map((c) => (
+                            <div
+                              key={c.correction_id}
+                              className="flex items-center justify-between gap-2 px-3 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-800 truncate">
+                                  {c.word} ({c.entry_id}) —{' '}
+                                  <span className="text-slate-500">{c.status}</span>
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">{c.reason}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveSheet('Corrections');
+                                  setCorrectionFilter('all');
+                                  setCorrectionTargetFilter('all');
+                                  setSheetSearch(c.entry_id);
+                                }}
+                                className="text-[11px] font-medium text-[#1E40AF] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                Inspect →
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-800">
+                  <Users className="h-3.5 w-3.5 text-[#1E40AF]" />
+                  Registered Member Directory ({filteredUsers.length.toLocaleString()})
+                </span>
+                <span>Click &ldquo;Inspect Activity&rdquo; to view quiz attempts and corrections</span>
+              </div>
+
+              {usersLoading && registeredUsers.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  Loading registered users…
+                </div>
+              ) : filteredUsers.length === 0 ? (
+                <div className="p-8 text-center text-sm text-slate-500">
+                  No registered users match your search filter.
+                </div>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                      <th className="px-4 py-3">User</th>
+                      <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">UID</th>
+                      <th className="px-4 py-3">Joined</th>
+                      <th className="px-4 py-3">Last Active</th>
+                      <th className="px-4 py-3">Corrections</th>
+                      <th className="px-4 py-3 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredUsers.slice(0, rowLimit).map((u) => {
+                      const corrCount = correctionsCountByUid.get(u.uid) ?? 0;
+                      const isInspecting = selectedUser?.uid === u.uid;
+                      return (
+                        <tr
+                          key={u.uid}
+                          className={
+                            isInspecting ? 'bg-[#EFF6FF]/60' : 'hover:bg-slate-50/70'
+                          }
+                        >
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-2.5">
+                              {u.photoURL ? (
+                                <img
+                                  src={u.photoURL}
+                                  alt={u.displayName}
+                                  className="h-7 w-7 rounded-full object-cover border border-slate-200 shrink-0"
+                                />
+                              ) : (
+                                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-[11px] font-semibold text-slate-700 shrink-0">
+                                  {(u.displayName || u.email || 'U').charAt(0).toUpperCase()}
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <p className="font-medium text-slate-900 truncate">
+                                  {u.displayName}
+                                </p>
+                                <p className="text-[11px] text-slate-500 truncate">{u.email}</p>
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            <span
+                              className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold ${
+                                u.isAdmin
+                                  ? 'bg-[#EEF2FF] text-[#1E40AF]'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {u.isAdmin ? 'Admin' : 'Learner'}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 font-mono-tabular text-[11px] text-slate-500 max-w-[140px] truncate">
+                            {u.uid}
+                          </td>
+                          <td className="px-4 py-3 font-mono-tabular text-slate-600 whitespace-nowrap">
+                            {u.createdAtIso ? formatShortDateTime(u.createdAtIso) : '—'}
+                          </td>
+                          <td className="px-4 py-3 font-mono-tabular text-slate-600 whitespace-nowrap">
+                            {u.updatedAtIso ? formatShortDateTime(u.updatedAtIso) : '—'}
+                          </td>
+                          <td className="px-4 py-3 font-mono-tabular text-slate-700">
+                            {corrCount}
+                          </td>
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => void handleInspectUser(u)}
+                              className="rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-[#1E40AF] hover:bg-slate-50 cursor-pointer"
+                            >
+                              {isInspecting ? 'Reload Activity' : 'Inspect Activity'}
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Remaining Sheet Tables */}
         {activeSheet !== 'Corrections' &&
           activeSheet !== 'Review' &&
-          activeSheet !== 'ReviewsLog' && (
+          activeSheet !== 'ReviewsLog' &&
+          activeSheet !== 'Users' && (
             <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
               {activeSheet === 'MCQs' && (
                 <table className="w-full text-left text-xs">
@@ -2897,6 +3438,8 @@ export function DatasetAdminScreen({
           ? unifiedReviewItems.length > rowLimit
           : activeSheet === 'ReviewsLog'
           ? auditLogRows.length > rowLimit
+          : activeSheet === 'Users'
+          ? filteredUsers.length > rowLimit
           : activeSheet === 'MCQs'
           ? filteredMcqs.length > rowLimit
           : activeSheet === 'Words'
@@ -2937,6 +3480,8 @@ export function DatasetAdminScreen({
                   ? 'server/runtime-data/admin-archives/bengali/'
                   : isMrCorpus
                   ? 'server/runtime-data/admin-archives/marathi/'
+                  : isKnCorpus
+                  ? 'server/runtime-data/admin-archives/kannada/'
                   : 'server/runtime-data/admin-archives/'}
                 .
               </span>
@@ -2968,6 +3513,8 @@ export function DatasetAdminScreen({
                   ? 'Every source-cited meaning across Curated Bengali, Bengali WordNet, and imports.'
                   : isMrCorpus
                   ? 'Every source-cited meaning across Curated Marathi, Marathi WordNet, and imports.'
+                  : isKnCorpus
+                  ? 'Every source-cited meaning across Curated Kannada, Kannada WordNet, and imports.'
                   : 'Every source-cited meaning across Amarakosha, WordNet, and imports.',
                 csvKey: 'meanings_csv' as ExportArchiveKey,
                 jsonKey: 'meanings_json' as ExportArchiveKey,
@@ -3005,12 +3552,16 @@ export function DatasetAdminScreen({
                   ? 'Curated Bengali Corpus'
                   : isMrCorpus
                   ? 'Curated Marathi Corpus'
+                  : isKnCorpus
+                  ? 'Curated Kannada Corpus'
                   : 'Amarakosha Processed Corpus',
                 count: `${manifest.amarakoshaMeaningsCount.toLocaleString()} senses · ${manifest.amarakoshaMcqsCount.toLocaleString()} MCQs`,
                 desc: isBnCorpus
                   ? 'Core curated polysemous Bengali headwords and demo context items.'
                   : isMrCorpus
                   ? 'Core curated polysemous Marathi headwords and demo context items.'
+                  : isKnCorpus
+                  ? 'Core curated polysemous Kannada headwords and demo context items.'
                   : 'Devanagari-converted Amarakosha entries with Kanda.Varga.Verse citations.',
                 csvKey: 'amarakosha_csv' as ExportArchiveKey,
                 jsonKey: 'amarakosha_json' as ExportArchiveKey,
@@ -3024,7 +3575,7 @@ export function DatasetAdminScreen({
               },
               {
                 title:
-                  isBnCorpus || isMrCorpus
+                  isBnCorpus || isMrCorpus || isKnCorpus
                     ? 'Custom / Imported Glossaries'
                     : 'Custom / Imported Koshas',
                 count: `${manifest.customMeaningsCount.toLocaleString()} senses · ${manifest.customMcqsCount.toLocaleString()} MCQs`,
@@ -3087,6 +3638,8 @@ export function DatasetAdminScreen({
                   ? SAMPLE_BENGALI_MCQ_CSV
                   : isMrCorpus
                   ? SAMPLE_MARATHI_MCQ_CSV
+                  : isKnCorpus
+                  ? SAMPLE_KANNADA_MCQ_CSV
                   : SAMPLE_MCQ_CSV
               );
               setStatusMessage(

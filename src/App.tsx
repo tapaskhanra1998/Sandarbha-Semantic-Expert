@@ -21,6 +21,7 @@ import {
 } from '../shared/data/defaultDataset.js';
 import { buildInitialBengaliDataset } from '../shared/data/bengaliDataset.js';
 import { buildInitialMarathiDataset } from '../shared/data/marathiDataset.js';
+import { buildInitialKannadaDataset } from '../shared/data/kannadaDataset.js';
 import {
   mergeAmarakoshaBundleIntoDataset,
   type CompactAmarakoshaBundle,
@@ -37,16 +38,29 @@ import {
   mergeMarathiWordNetBundleIntoDataset,
   type CompactMarathiWordNetBundle,
 } from '../shared/marathiWordnetLoader.js';
+import {
+  mergeKannadaWordNetBundleIntoDataset,
+  type CompactKannadaWordNetBundle,
+} from '../shared/kannadaWordnetLoader.js';
 import { isBengaliText } from '../shared/bengali.js';
+import { isKannadaText } from '../shared/kannada.js';
 import type {
   EditorialDataset,
   HydratedMcq,
   LearnerAttempt,
 } from '../shared/types.js';
-import type { CorpusLanguage, QuizSessionConfig, ScreenId } from './types/app.js';
+import {
+  CORPUS_LANGUAGES,
+  getCorpusLanguageMeta,
+  type CorpusLanguage,
+  type QuizSessionConfig,
+  type ScreenId,
+} from './types/app.js';
 import { db, handleFirestoreError, OperationType } from './firebase.js';
 import { useAuth } from './contexts/AuthContext.js';
 import { Navbar } from './components/Navbar.js';
+import { SandarbhaLogo } from './components/SandarbhaLogo.js';
+import { LoginGateScreen } from './components/LoginGateScreen.js';
 import { SpeechErrorBanner } from './components/PronounceButton.js';
 import { HomeScreen } from './screens/HomeScreen.js';
 import { WordExplorerScreen } from './screens/WordExplorerScreen.js';
@@ -75,7 +89,14 @@ function detectLanguageFromLocation(): CorpusLanguage {
   if (path.startsWith('/marathi') || langParam === 'mr') {
     return 'mr';
   }
+  if (path.startsWith('/kannada') || langParam === 'kn') {
+    return 'kn';
+  }
   return 'sa';
+}
+
+function getDefaultWordId(lang: CorpusLanguage): string {
+  return lang === 'bn' ? 'BW001' : lang === 'mr' ? 'MW001' : lang === 'kn' ? 'KW001' : 'W001';
 }
 
 function isBengaliAttempt(attempt: LearnerAttempt): boolean {
@@ -84,6 +105,10 @@ function isBengaliAttempt(attempt: LearnerAttempt): boolean {
 
 function isMarathiAttempt(attempt: LearnerAttempt): boolean {
   return attempt.mcq_id.startsWith('MQ') || attempt.word_id.startsWith('MW');
+}
+
+function isKannadaAttempt(attempt: LearnerAttempt): boolean {
+  return attempt.mcq_id.startsWith('KQ') || attempt.word_id.startsWith('KW');
 }
 
 function isBengaliOverride(override: EditorialOverrideRecord): boolean {
@@ -127,6 +152,27 @@ function isMarathiOverride(override: EditorialOverrideRecord): boolean {
   return false;
 }
 
+function isKannadaOverride(override: EditorialOverrideRecord): boolean {
+  if (
+    override.targetId.startsWith('KW') ||
+    override.targetId.startsWith('KQ') ||
+    override.targetId.startsWith('KS') ||
+    override.targetId.startsWith('KE')
+  ) {
+    return true;
+  }
+  if (override.payloadJson) {
+    if (
+      override.payloadJson.includes('Kannada WordNet') ||
+      override.payloadJson.includes('Curated Kannada') ||
+      isKannadaText(override.payloadJson)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function readGuestAttempts(): LearnerAttempt[] {
   try {
     const saved = localStorage.getItem(GUEST_PROGRESS_KEY);
@@ -141,9 +187,18 @@ function readGuestAttempts(): LearnerAttempt[] {
 }
 
 export function App() {
-  const { user, authReady, isAdmin, authError, clearAuthError, signInWithGoogle, signingIn } =
-    useAuth();
+  const {
+    user,
+    authReady,
+    isAdmin,
+    authError,
+    clearAuthError,
+    signInWithGoogle,
+    signOutUser,
+    signingIn,
+  } = useAuth();
 
+  const isAuthenticated = Boolean(user && user.emailVerified);
   const [language, setLanguage] = useState<CorpusLanguage>(() => detectLanguageFromLocation());
   const [activeScreen, setActiveScreen] = useState<ScreenId>('home');
 
@@ -171,12 +226,19 @@ export function App() {
     };
   });
 
+  const [knDataset, setKnDataset] = useState<FullDatasetResponse>(() => {
+    const initial = buildInitialKannadaDataset();
+    return {
+      ...initial,
+      hydratedMcqs: computeHydratedMcqs(initial, false),
+    };
+  });
+
   const [loading, setLoading] = useState(false);
 
-  const [selectedWordId, setSelectedWordId] = useState(() => {
-    const initialLang = detectLanguageFromLocation();
-    return initialLang === 'bn' ? 'BW001' : initialLang === 'mr' ? 'MW001' : 'W001';
-  });
+  const [selectedWordId, setSelectedWordId] = useState(() =>
+    getDefaultWordId(detectLanguageFromLocation())
+  );
   const [explorerSearch, setExplorerSearch] = useState('');
 
   const [quizSession, setQuizSession] = useState<QuizSessionConfig>({ mode: 'demo10' });
@@ -193,7 +255,14 @@ export function App() {
   const [adminInitialTab, setAdminInitialTab] = useState<'Corrections' | 'Review'>('Corrections');
 
   const activeDataset =
-    language === 'bn' ? bnDataset : language === 'mr' ? mrDataset : saDataset;
+    language === 'bn'
+      ? bnDataset
+      : language === 'mr'
+      ? mrDataset
+      : language === 'kn'
+      ? knDataset
+      : saDataset;
+  const currentLangMeta = getCorpusLanguageMeta(language);
 
   useEffect(() => {
     initSpeechSupport();
@@ -207,6 +276,8 @@ export function App() {
           ? 'Sandarbha বাংলা — Context-Aware Bengali Learning System'
           : language === 'mr'
           ? 'Sandarbha मराठी — Context-Aware Marathi Learning System'
+          : language === 'kn'
+          ? 'Sandarbha ಕನ್ನಡ — Context-Aware Kannada Learning System'
           : 'Sandarbha — Context-Aware Sanskrit Learning System';
     }
   }, [language]);
@@ -217,7 +288,7 @@ export function App() {
       const nextLang = detectLanguageFromLocation();
       stopSpeech();
       setLanguage(nextLang);
-      setSelectedWordId(nextLang === 'bn' ? 'BW001' : nextLang === 'mr' ? 'MW001' : 'W001');
+      setSelectedWordId(getDefaultWordId(nextLang));
       setExplorerSearch('');
       setQuizSession({ mode: 'demo10' });
       setQuizIndex(0);
@@ -231,14 +302,20 @@ export function App() {
     stopSpeech();
     if (typeof window !== 'undefined') {
       const targetPath =
-        nextLang === 'bn' ? '/bengali' : nextLang === 'mr' ? '/marathi' : '/';
+        nextLang === 'bn'
+          ? '/bengali'
+          : nextLang === 'mr'
+          ? '/marathi'
+          : nextLang === 'kn'
+          ? '/kannada'
+          : '/';
       if (window.location.pathname !== targetPath || window.location.search) {
         window.history.pushState({}, '', targetPath);
       }
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
     setLanguage(nextLang);
-    setSelectedWordId(nextLang === 'bn' ? 'BW001' : nextLang === 'mr' ? 'MW001' : 'W001');
+    setSelectedWordId(getDefaultWordId(nextLang));
     setExplorerSearch('');
     setQuizSession({ mode: 'demo10' });
     setQuizIndex(0);
@@ -281,18 +358,19 @@ export function App() {
     return () => unsubscribe();
   }, [authReady, isAdmin, user]);
 
-  // Sync Sanskrit (WordNet + Amarakosha), Bengali WordNet & Marathi WordNet bundles + /api/dataset + Firestore editorial_overrides
+  // Sync Sanskrit (WordNet + Amarakosha), Bengali, Marathi & Kannada WordNet bundles + /api/dataset + Firestore editorial_overrides
   useEffect(() => {
-    if (!authReady) return;
+    if (!authReady || !isAuthenticated) return;
     let active = true;
 
     async function syncDatasets() {
       let saBase: EditorialDataset = buildInitialEditorialDataset();
       let bnBase: EditorialDataset = buildInitialBengaliDataset();
       let mrBase: EditorialDataset = buildInitialMarathiDataset();
+      let knBase: EditorialDataset = buildInitialKannadaDataset();
 
       // 1. Fetch static dictionary bundles concurrently
-      const [wnResult, akResult, bnResult, mrResult] = await Promise.allSettled([
+      const [wnResult, akResult, bnResult, mrResult, knResult] = await Promise.allSettled([
         fetch('/data/wordnet-polysemous.json').then(async (resp) => {
           const ct = resp.headers.get('content-type') || '';
           if (resp.ok && ct.includes('application/json')) {
@@ -321,6 +399,13 @@ export function App() {
           }
           return null;
         }),
+        fetch('/data/kannada-wordnet-polysemous.json').then(async (resp) => {
+          const ct = resp.headers.get('content-type') || '';
+          if (resp.ok && ct.includes('application/json')) {
+            return (await resp.json()) as CompactKannadaWordNetBundle;
+          }
+          return null;
+        }),
       ]);
 
       // Merge WordNet first (W015..W8021), then Amarakosha (enriches + W8022+) for stable IDs
@@ -336,9 +421,12 @@ export function App() {
       if (mrResult.status === 'fulfilled' && mrResult.value && Array.isArray(mrResult.value.words)) {
         mrBase = mergeMarathiWordNetBundleIntoDataset(mrBase, mrResult.value);
       }
+      if (knResult.status === 'fulfilled' && knResult.value && Array.isArray(knResult.value.words)) {
+        knBase = mergeKannadaWordNetBundleIntoDataset(knBase, knResult.value);
+      }
 
-      // 2. Non-destructively merge server dataset overrides/additions for all three corpora
-      const [saServerRes, bnServerRes, mrServerRes] = await Promise.allSettled([
+      // 2. Non-destructively merge server dataset overrides/additions for all four corpora
+      const [saServerRes, bnServerRes, mrServerRes, knServerRes] = await Promise.allSettled([
         fetch('/api/dataset').then(async (resp) => {
           const ct = resp.headers.get('content-type') || '';
           if (resp.ok && ct.includes('application/json')) {
@@ -354,6 +442,13 @@ export function App() {
           return null;
         }),
         fetch('/api/dataset?lang=mr').then(async (resp) => {
+          const ct = resp.headers.get('content-type') || '';
+          if (resp.ok && ct.includes('application/json')) {
+            return (await resp.json()) as Partial<FullDatasetResponse>;
+          }
+          return null;
+        }),
+        fetch('/api/dataset?lang=kn').then(async (resp) => {
           const ct = resp.headers.get('content-type') || '';
           if (resp.ok && ct.includes('application/json')) {
             return (await resp.json()) as Partial<FullDatasetResponse>;
@@ -389,6 +484,15 @@ export function App() {
         mrBase = mergeEditorialDatasets(mrBase, mrServerRes.value);
       }
 
+      if (
+        knServerRes.status === 'fulfilled' &&
+        knServerRes.value &&
+        Array.isArray(knServerRes.value.mcqs) &&
+        Array.isArray(knServerRes.value.meanings)
+      ) {
+        knBase = mergeEditorialDatasets(knBase, knServerRes.value);
+      }
+
       // 3. Apply persisted Firestore editorial_overrides partitioned by language
       try {
         const overridesRef = collection(db, 'editorial_overrides');
@@ -399,6 +503,7 @@ export function App() {
         const saOverrides: EditorialOverrideRecord[] = [];
         const bnOverrides: EditorialOverrideRecord[] = [];
         const mrOverrides: EditorialOverrideRecord[] = [];
+        const knOverrides: EditorialOverrideRecord[] = [];
 
         snap.forEach((docSnap) => {
           const data = docSnap.data();
@@ -420,6 +525,8 @@ export function App() {
               bnOverrides.push(record);
             } else if (isMarathiOverride(record)) {
               mrOverrides.push(record);
+            } else if (isKannadaOverride(record)) {
+              knOverrides.push(record);
             } else {
               saOverrides.push(record);
             }
@@ -429,6 +536,7 @@ export function App() {
         saBase = applyEditorialOverrides(saBase, saOverrides);
         bnBase = applyEditorialOverrides(bnBase, bnOverrides);
         mrBase = applyEditorialOverrides(mrBase, mrOverrides);
+        knBase = applyEditorialOverrides(knBase, knOverrides);
       } catch {
         // Keep merged datasets if offline or overrides collection not yet populated
       }
@@ -446,6 +554,10 @@ export function App() {
           ...mrBase,
           hydratedMcqs: computeHydratedMcqs(mrBase, false),
         });
+        setKnDataset({
+          ...knBase,
+          hydratedMcqs: computeHydratedMcqs(knBase, false),
+        });
         setLoading(false);
       }
     }
@@ -454,7 +566,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [authReady, isAdmin]);
+  }, [authReady, isAuthenticated, isAdmin]);
 
   // Load authenticated user's progress from Firestore (/users/{uid}/attempts)
   useEffect(() => {
@@ -502,7 +614,7 @@ export function App() {
     };
   }, [authReady, user]);
 
-  // Partition learner attempts cleanly across Sanskrit, Bengali, and Marathi editions
+  // Partition learner attempts cleanly across Sanskrit, Bengali, Marathi, and Kannada editions
   const languageAttempts = useMemo(
     () =>
       attempts.filter((attempt) =>
@@ -510,7 +622,9 @@ export function App() {
           ? isBengaliAttempt(attempt)
           : language === 'mr'
           ? isMarathiAttempt(attempt)
-          : !isBengaliAttempt(attempt) && !isMarathiAttempt(attempt)
+          : language === 'kn'
+          ? isKannadaAttempt(attempt)
+          : !isBengaliAttempt(attempt) && !isMarathiAttempt(attempt) && !isKannadaAttempt(attempt)
       ),
     [attempts, language]
   );
@@ -570,7 +684,9 @@ export function App() {
         ? isBengaliAttempt(attempt)
         : language === 'mr'
         ? isMarathiAttempt(attempt)
-        : !isBengaliAttempt(attempt) && !isMarathiAttempt(attempt);
+        : language === 'kn'
+        ? isKannadaAttempt(attempt)
+        : !isBengaliAttempt(attempt) && !isMarathiAttempt(attempt) && !isKannadaAttempt(attempt);
     const keepAttempt = (attempt: LearnerAttempt) => !matchesLanguageAttempt(attempt);
 
     if (user && user.emailVerified) {
@@ -632,23 +748,21 @@ export function App() {
     navigateTo('quiz');
   };
 
-  if (loading || !activeDataset) {
+  if (!authReady || loading || !activeDataset) {
     return (
-      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
-        <div className="text-center space-y-2">
-          <p
-            className={`${
-              language === 'bn' ? 'font-bn' : language === 'mr' ? 'font-mr' : 'font-sa'
-            } text-xl text-[#1E40AF]`}
-          >
-            {language === 'bn' ? 'সন্দর্ভ' : language === 'mr' ? 'संदर्भ' : 'सन्दर्भः'}
-          </p>
-          <p className="text-sm text-slate-600">
-            {language === 'bn'
-              ? 'Loading Sandarbha Bengali lexicon and verified MCQs…'
-              : language === 'mr'
-              ? 'Loading Sandarbha Marathi lexicon and verified MCQs…'
-              : 'Loading Sandarbha lexicon and verified MCQs…'}
+      <div className="min-h-screen bg-[#0F1E4A] flex items-center justify-center p-6">
+        <div className="text-center space-y-4">
+          <SandarbhaLogo
+            size="lg"
+            tone="light"
+            scriptText={currentLangMeta.brandScript}
+            scriptClass={currentLangMeta.scriptClass}
+            showSubtitle
+          />
+          <p className="text-sm text-slate-200">
+            {!authReady
+              ? 'Verifying member session…'
+              : `Loading Sandarbha ${currentLangMeta.name} lexicon and verified MCQs…`}
           </p>
         </div>
       </div>
@@ -718,223 +832,252 @@ export function App() {
         </div>
       )}
 
-      <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-5 sm:px-6 sm:py-8">
-        {activeScreen === 'home' && (
-          <HomeScreen
+      {isAuthenticated ? (
+        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 py-5 sm:px-6 sm:py-8">
+          {activeScreen === 'home' && (
+            <HomeScreen
+              language={language}
+              onSwitchLanguage={(lang) => switchLanguage(lang)}
+              words={activeDataset.words}
+              meanings={activeDataset.meanings}
+              verifiedMcqs={verifiedMcqs}
+              attempts={languageAttempts}
+              onNavigate={(screen) => navigateTo(screen)}
+              onSearchWord={(queryStr) => {
+                setExplorerSearch(queryStr);
+                navigateTo('explorer');
+              }}
+              onSelectWordForExplorer={(wordId) => {
+                setSelectedWordId(wordId);
+                setExplorerSearch('');
+                navigateTo('explorer');
+              }}
+              onStartQuiz={(cfg) => handleStartQuiz(cfg)}
+            />
+          )}
+
+          {activeScreen === 'explorer' && (
+            <WordExplorerScreen
+              language={language}
+              words={activeDataset.words}
+              meanings={activeDataset.meanings}
+              verifiedMcqs={verifiedMcqs}
+              selectedWordId={selectedWordId}
+              initialSearch={explorerSearch}
+              onSelectWord={(wordId) => setSelectedWordId(wordId)}
+              onLearnWord={(wordId) => {
+                setSelectedWordId(wordId);
+                navigateTo('learn');
+              }}
+              onQuizWord={(wordId) => handleStartQuiz({ mode: 'word', wordId })}
+            />
+          )}
+
+          {activeScreen === 'learn' && (
+            <LearnByContextScreen
+              language={language}
+              words={activeDataset.words}
+              verifiedMcqs={verifiedMcqs}
+              selectedWordId={selectedWordId}
+              onSelectWord={(wordId) => setSelectedWordId(wordId)}
+              onExploreWord={(wordId) => {
+                setSelectedWordId(wordId);
+                navigateTo('explorer');
+              }}
+              onPracticeWordQuiz={(wordId, startMcqId) =>
+                handleStartQuiz({ mode: 'word', wordId, startMcqId })
+              }
+            />
+          )}
+
+          {activeScreen === 'quiz' && (
+            <ContextDetectiveScreen
+              language={language}
+              words={activeDataset.words}
+              verifiedMcqs={verifiedMcqs}
+              attempts={languageAttempts}
+              sessionConfig={quizSession}
+              currentIndex={quizIndex}
+              onChangeSessionConfig={(cfg) => setQuizSession(cfg)}
+              onChangeIndex={(idx) => setQuizIndex(idx)}
+              onSubmitAttempt={handleRecordAttempt}
+            />
+          )}
+
+          {activeScreen === 'explanation' && (
+            <AnswerExplanationScreen
+              language={language}
+              mcq={activeExplanation?.mcq ?? null}
+              selectedIndex={activeExplanation?.selectedIndex ?? null}
+              hasNextQuestion={quizIndex < activeDeck.length - 1}
+              onNextQuestion={() => {
+                setQuizIndex((prev) => Math.min(activeDeck.length - 1, prev + 1));
+                navigateTo('quiz');
+              }}
+              onBackToQuiz={() => navigateTo('quiz')}
+              onExploreWord={(wordId) => {
+                setSelectedWordId(wordId);
+                navigateTo('explorer');
+              }}
+              onViewProgress={() => navigateTo('progress')}
+            />
+          )}
+
+          {activeScreen === 'progress' && (
+            <LearningProgressScreen
+              language={language}
+              words={activeDataset.words}
+              verifiedMcqs={verifiedMcqs}
+              attempts={languageAttempts}
+              onPracticeWord={(wordId) => handleStartQuiz({ mode: 'word', wordId })}
+              onPracticeDifficult={() => handleStartQuiz({ mode: 'difficult' })}
+              onInspectExplanation={(mcq, selectedIdx) => {
+                setActiveExplanation({ mcq, selectedIndex: selectedIdx });
+                navigateTo('explanation');
+              }}
+              onResetProgress={() => void handleResetProgress()}
+            />
+          )}
+
+          {activeScreen === 'admin' &&
+            (isAdmin ? (
+              <DatasetAdminScreen
+                language={language}
+                sanskritDataset={saDataset}
+                bengaliDataset={bnDataset}
+                marathiDataset={mrDataset}
+                kannadaDataset={knDataset}
+                onRefreshDataset={(lang, next) => {
+                  if (lang === 'bn') {
+                    setBnDataset(next);
+                  } else if (lang === 'mr') {
+                    setMrDataset(next);
+                  } else if (lang === 'kn') {
+                    setKnDataset(next);
+                  } else {
+                    setSaDataset(next);
+                  }
+                }}
+                initialTab={adminInitialTab}
+              />
+            ) : (
+              <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center space-y-4">
+                <Lock className="mx-auto h-7 w-7 text-slate-400" />
+                <div className="space-y-1">
+                  <h1 className="font-display text-xl font-semibold text-slate-900">
+                    Admin Access Restricted
+                  </h1>
+                  <p className="text-sm text-slate-600">
+                    Dataset Management is visible and accessible only to authorized administrator
+                    accounts.
+                  </p>
+                </div>
+                {!user && (
+                  <button
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void signInWithGoogle()}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    {signingIn ? 'Signing in…' : 'Sign in with Google'}
+                  </button>
+                )}
+              </div>
+            ))}
+        </main>
+      ) : (
+        <main className="flex-1 flex items-center">
+          <LoginGateScreen
             language={language}
             onSwitchLanguage={(lang) => switchLanguage(lang)}
-            words={activeDataset.words}
-            meanings={activeDataset.meanings}
-            verifiedMcqs={verifiedMcqs}
-            attempts={languageAttempts}
-            onNavigate={(screen) => navigateTo(screen)}
-            onSearchWord={(queryStr) => {
-              setExplorerSearch(queryStr);
-              navigateTo('explorer');
-            }}
-            onSelectWordForExplorer={(wordId) => {
-              setSelectedWordId(wordId);
-              setExplorerSearch('');
-              navigateTo('explorer');
-            }}
-            onStartQuiz={(cfg) => handleStartQuiz(cfg)}
+            signingIn={signingIn}
+            authError={authError}
+            unverifiedEmail={user && !user.emailVerified ? user.email : null}
+            onSignInWithGoogle={() => void signInWithGoogle()}
+            onSignOut={() => void signOutUser()}
+            onClearAuthError={clearAuthError}
           />
-        )}
+        </main>
+      )}
 
-        {activeScreen === 'explorer' && (
-          <WordExplorerScreen
-            language={language}
-            words={activeDataset.words}
-            meanings={activeDataset.meanings}
-            verifiedMcqs={verifiedMcqs}
-            selectedWordId={selectedWordId}
-            initialSearch={explorerSearch}
-            onSelectWord={(wordId) => setSelectedWordId(wordId)}
-            onLearnWord={(wordId) => {
-              setSelectedWordId(wordId);
-              navigateTo('learn');
-            }}
-            onQuizWord={(wordId) => handleStartQuiz({ mode: 'word', wordId })}
-          />
-        )}
-
-        {activeScreen === 'learn' && (
-          <LearnByContextScreen
-            language={language}
-            words={activeDataset.words}
-            verifiedMcqs={verifiedMcqs}
-            selectedWordId={selectedWordId}
-            onSelectWord={(wordId) => setSelectedWordId(wordId)}
-            onExploreWord={(wordId) => {
-              setSelectedWordId(wordId);
-              navigateTo('explorer');
-            }}
-            onPracticeWordQuiz={(wordId, startMcqId) =>
-              handleStartQuiz({ mode: 'word', wordId, startMcqId })
-            }
-          />
-        )}
-
-        {activeScreen === 'quiz' && (
-          <ContextDetectiveScreen
-            language={language}
-            words={activeDataset.words}
-            verifiedMcqs={verifiedMcqs}
-            attempts={languageAttempts}
-            sessionConfig={quizSession}
-            currentIndex={quizIndex}
-            onChangeSessionConfig={(cfg) => setQuizSession(cfg)}
-            onChangeIndex={(idx) => setQuizIndex(idx)}
-            onSubmitAttempt={handleRecordAttempt}
-          />
-        )}
-
-        {activeScreen === 'explanation' && (
-          <AnswerExplanationScreen
-            language={language}
-            mcq={activeExplanation?.mcq ?? null}
-            selectedIndex={activeExplanation?.selectedIndex ?? null}
-            hasNextQuestion={quizIndex < activeDeck.length - 1}
-            onNextQuestion={() => {
-              setQuizIndex((prev) => Math.min(activeDeck.length - 1, prev + 1));
-              navigateTo('quiz');
-            }}
-            onBackToQuiz={() => navigateTo('quiz')}
-            onExploreWord={(wordId) => {
-              setSelectedWordId(wordId);
-              navigateTo('explorer');
-            }}
-            onViewProgress={() => navigateTo('progress')}
-          />
-        )}
-
-        {activeScreen === 'progress' && (
-          <LearningProgressScreen
-            language={language}
-            words={activeDataset.words}
-            verifiedMcqs={verifiedMcqs}
-            attempts={languageAttempts}
-            onPracticeWord={(wordId) => handleStartQuiz({ mode: 'word', wordId })}
-            onPracticeDifficult={() => handleStartQuiz({ mode: 'difficult' })}
-            onInspectExplanation={(mcq, selectedIdx) => {
-              setActiveExplanation({ mcq, selectedIndex: selectedIdx });
-              navigateTo('explanation');
-            }}
-            onResetProgress={() => void handleResetProgress()}
-          />
-        )}
-
-        {activeScreen === 'admin' &&
-          (isAdmin ? (
-            <DatasetAdminScreen
-              language={language}
-              sanskritDataset={saDataset}
-              bengaliDataset={bnDataset}
-              marathiDataset={mrDataset}
-              onRefreshDataset={(lang, next) => {
-                if (lang === 'bn') {
-                  setBnDataset(next);
-                } else if (lang === 'mr') {
-                  setMrDataset(next);
-                } else {
-                  setSaDataset(next);
-                }
-              }}
-              initialTab={adminInitialTab}
-            />
-          ) : (
-            <div className="mx-auto max-w-md rounded-xl border border-slate-200 bg-white p-8 text-center space-y-4">
-              <Lock className="mx-auto h-7 w-7 text-slate-400" />
-              <div className="space-y-1">
-                <h1 className="font-display text-xl font-semibold text-slate-900">
-                  Admin Access Restricted
-                </h1>
-                <p className="text-sm text-slate-600">
-                  Dataset Management is visible and accessible only to authorized administrator
-                  accounts.
-                </p>
-              </div>
-              {!user && (
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={() => void signInWithGoogle()}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#1E40AF] px-4 py-2 text-xs font-medium text-white hover:bg-[#1D4ED8] cursor-pointer"
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  {signingIn ? 'Signing in…' : 'Sign in with Google'}
-                </button>
-              )}
+      {/* Highlighted Footer with Brand Logo, Editions, Team & Tapas Khanra LinkedIn */}
+      <footer
+        className={`border-t-2 border-[#D97706] bg-[#0F1E4A] text-slate-200 pt-6 sm:py-7 text-xs ${
+          isAuthenticated ? 'pb-20 lg:pb-7' : 'pb-6'
+        }`}
+      >
+        <div className="mx-auto max-w-[1200px] px-4 sm:px-6 space-y-5">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-2">
+              <SandarbhaLogo
+                size="sm"
+                tone="light"
+                scriptText={currentLangMeta.brandScript}
+                scriptClass={currentLangMeta.scriptClass}
+                showSubtitle
+              />
+              <p className="text-xs text-slate-300 max-w-md">
+                {language === 'bn'
+                  ? 'Lexical references: Bengali WordNet (IndoWordNet Linked) & Curated Bengali Lexicon'
+                  : language === 'mr'
+                  ? 'Lexical references: Marathi WordNet (IndoWordNet Linked) & Curated Marathi Lexicon'
+                  : language === 'kn'
+                  ? 'Lexical references: Kannada WordNet (IndoWordNet Linked) & Curated Kannada Lexicon'
+                  : 'Lexical references: Amarakosha & Sanskrit WordNet (CFILT, IIT Bombay)'}
+              </p>
             </div>
-          ))}
-      </main>
 
-      <footer className="border-t border-slate-200 bg-white pt-5 pb-20 lg:py-5 text-xs text-slate-500">
-        <div className="mx-auto flex max-w-[1200px] flex-col gap-2 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>
-            {language === 'bn' ? (
-              <>
-                Sandarbha বাংলা (<span className="font-bn">সন্দর্ভ</span>) — Context-Aware Bengali
-                Learning System
-              </>
-            ) : language === 'mr' ? (
-              <>
-                Sandarbha मराठी (<span className="font-mr">संदर्भ</span>) — Context-Aware Marathi
-                Learning System
-              </>
-            ) : (
-              <>
-                Sandarbha (<span className="font-sa">सन्दर्भः</span>) — Context-Aware Sanskrit
-                Learning System
-              </>
-            )}
-          </span>
-          <span className="font-medium text-slate-700">Developed by Yaska Team</span>
-          <div className="flex flex-wrap items-center gap-3">
-            <span>
-              {language === 'bn'
-                ? 'Lexical references: Bengali WordNet (IndoWordNet Linked) & Curated Bengali Lexicon'
-                : language === 'mr'
-                ? 'Lexical references: Marathi WordNet (IndoWordNet Linked) & Curated Marathi Lexicon'
-                : 'Lexical references: Amarakosha & Sanskrit WordNet (CFILT, IIT Bombay)'}
-            </span>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {language !== 'sa' && (
+            <div className="flex flex-col gap-3 sm:items-end">
+              <div className="flex flex-wrap items-center gap-2">
+                {CORPUS_LANGUAGES.map((item) => {
+                  const isActive = item.id === language;
+                  return (
+                    <a
+                      key={item.id}
+                      href={item.href}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        if (item.id !== language) {
+                          switchLanguage(item.id);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                        isActive
+                          ? 'bg-[#D97706] text-white font-semibold'
+                          : 'bg-white/10 text-slate-200 hover:bg-white/20 hover:text-white'
+                      }`}
+                    >
+                      <span className={item.scriptClass}>{item.nativeName}</span>
+                      <span className="text-[11px] opacity-85">({item.name})</span>
+                    </a>
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-medium text-slate-200">Developed by Yaska Team</span>
+                <span aria-hidden="true" className="text-slate-500">
+                  ·
+                </span>
                 <a
-                  href="/"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    switchLanguage('sa');
-                  }}
-                  className="font-medium text-[#1E40AF] hover:underline"
+                  href="https://www.linkedin.com/in/tapas-khanra-iitb/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Tapas Khanra on LinkedIn (opens in new tab)"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-white/10 px-3 py-1.5 text-xs font-semibold text-amber-200 hover:bg-[#D97706] hover:text-white hover:border-[#D97706] transition-colors whitespace-nowrap shrink-0"
                 >
-                  Sanskrit Edition
+                  <svg
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0"
+                  >
+                    <path d="M19 3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14m-.5 15.5v-5.3a3.26 3.26 0 0 0-3.26-3.26c-.85 0-1.84.52-2.28 1.3v-1.11h-2.79v8.37h2.79v-4.93c0-.77.62-1.4 1.39-1.4a1.4 1.4 0 0 1 1.4 1.4v4.93h2.75M6.88 8.56a1.68 1.68 0 0 0 1.68-1.68c0-.93-.75-1.69-1.68-1.69a1.69 1.69 0 0 0-1.69 1.69c0 .93.76 1.68 1.69 1.68m1.39 9.94v-8.37H5.5v8.37h2.77z" />
+                  </svg>
+                  <span>Tapas Khanra · LinkedIn</span>
                 </a>
-              )}
-              {language !== 'bn' && (
-                <a
-                  href="/bengali"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    switchLanguage('bn');
-                  }}
-                  className="font-medium text-[#1E40AF] hover:underline"
-                >
-                  Bengali (/bengali)
-                </a>
-              )}
-              {language !== 'mr' && (
-                <a
-                  href="/marathi"
-                  onClick={(e) => {
-                    e.preventDefault();
-                    switchLanguage('mr');
-                  }}
-                  className="font-medium text-[#1E40AF] hover:underline"
-                >
-                  Marathi (/marathi)
-                </a>
-              )}
+              </div>
             </div>
           </div>
         </div>

@@ -35,7 +35,8 @@ export function LearningProgressScreen({
 }: LearningProgressScreenProps) {
   const isBn = language === 'bn';
   const isMr = language === 'mr';
-  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
+  const isKn = language === 'kn';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : isKn ? 'font-kn' : 'font-sa';
   const [confirmReset, setConfirmReset] = useState(false);
   const [wordSearch, setWordSearch] = useState('');
   const [wordLimit, setWordLimit] = useState(30);
@@ -121,7 +122,8 @@ export function LearningProgressScreen({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Track completed questions, contextual accuracy by{' '}
-            {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} headword, and revisit past explanations.
+            {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'} headword, and
+            revisit past explanations.
           </p>
         </div>
 
@@ -228,7 +230,7 @@ export function LearningProgressScreen({
       <section className="space-y-3">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-display text-lg font-semibold text-slate-900">
-            Accuracy by {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} Word (
+            Accuracy by {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'} Word (
             {filteredWordStats.length.toLocaleString()})
           </h2>
           <div className="relative w-full sm:w-64">

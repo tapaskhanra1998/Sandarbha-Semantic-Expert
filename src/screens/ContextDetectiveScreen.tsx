@@ -42,7 +42,8 @@ export function ContextDetectiveScreen({
 }: ContextDetectiveScreenProps) {
   const isBn = language === 'bn';
   const isMr = language === 'mr';
-  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
+  const isKn = language === 'kn';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : isKn ? 'font-kn' : 'font-sa';
   const { user } = useAuth();
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [showTranslation, setShowTranslation] = useState(true);
@@ -224,6 +225,8 @@ export function ContextDetectiveScreen({
                   ? 'Filter quiz by Bengali word'
                   : isMr
                   ? 'Filter quiz by Marathi word'
+                  : isKn
+                  ? 'Filter quiz by Kannada word'
                   : 'Filter quiz by Sanskrit word'
               }
               value={sessionConfig.mode === 'word' ? sessionConfig.wordId ?? '' : ''}
@@ -254,7 +257,7 @@ export function ContextDetectiveScreen({
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span className="font-medium text-slate-700">
-              {activeMcq.mcq_id === (isBn ? 'BQ001' : isMr ? 'MQ001' : 'Q001')
+              {activeMcq.mcq_id === (isBn ? 'BQ001' : isMr ? 'MQ001' : isKn ? 'KQ001' : 'Q001')
                 ? 'Demo Question · '
                 : ''}
               Question <span className="font-mono-tabular">{safeIndex + 1}</span> of{' '}

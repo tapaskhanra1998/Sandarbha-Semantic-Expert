@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { bengaliToPhoneticVoiceFallback } from '../../shared/bengali.js';
+import { kannadaToPhoneticVoiceFallback } from '../../shared/kannada.js';
 import { marathiToPhoneticVoiceFallback } from '../../shared/marathi.js';
 import { devanagariToIndicPhonetic } from '../../shared/sanskrit.js';
 import {
@@ -34,6 +35,8 @@ export interface SpeechEngineState {
   bengaliBrowserVoiceLang: string | null;
   marathiBrowserVoiceName: string | null;
   marathiBrowserVoiceLang: string | null;
+  kannadaBrowserVoiceName: string | null;
+  kannadaBrowserVoiceLang: string | null;
   cachedKeys: string[];
   error: string | null;
 }
@@ -105,7 +108,7 @@ let currentSpeechReq: {
   key: string;
   text: string;
   transliteration?: string;
-  language: 'sa' | 'bn' | 'mr';
+  language: 'sa' | 'bn' | 'mr' | 'kn';
 } | null = null;
 let serverProbeStarted = false;
 let vagdhenuCacheProbeStarted = false;
@@ -139,6 +142,8 @@ let state: SpeechEngineState = {
   bengaliBrowserVoiceLang: null,
   marathiBrowserVoiceName: null,
   marathiBrowserVoiceLang: null,
+  kannadaBrowserVoiceName: null,
+  kannadaBrowserVoiceLang: null,
   cachedKeys: [],
   error: null,
 };
@@ -330,6 +335,52 @@ function scoreMarathiFallbackVoice(voice: SpeechSynthesisVoice): number {
   return score;
 }
 
+function isTrueKannadaVoice(voice: SpeechSynthesisVoice): boolean {
+  const lang = (voice.lang || '').toLowerCase();
+  const name = (voice.name || '').toLowerCase();
+  return lang === 'kn' || lang.startsWith('kn-') || name.includes('kannada');
+}
+
+function scoreKannadaFallbackVoice(voice: SpeechSynthesisVoice): number {
+  const lang = (voice.lang || '').toLowerCase();
+  const name = (voice.name || '').toLowerCase();
+  let score = 0;
+
+  if (isTrueKannadaVoice(voice)) {
+    score = lang === 'kn-in' ? 1250 : 1200;
+  } else if (lang === 'en-in') {
+    score = 800;
+  } else if (lang.startsWith('en-gb') || lang.startsWith('en-au')) {
+    score = 480;
+  } else if (lang.startsWith('en')) {
+    score = 420;
+  } else if (lang === 'hi-in' || lang === 'hi' || lang.endsWith('-in')) {
+    score = 220;
+  }
+
+  if (
+    name.includes('google') ||
+    name.includes('natural') ||
+    name.includes('sapna') ||
+    name.includes('gagan')
+  ) {
+    score += 40;
+  }
+
+  return score;
+}
+
+export function pickBestKannadaBrowserVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+
+  const sorted = [...voices].sort(
+    (a, b) => scoreKannadaFallbackVoice(b) - scoreKannadaFallbackVoice(a)
+  );
+  return sorted[0] ?? null;
+}
+
 export function pickBestMarathiBrowserVoice(): SpeechSynthesisVoice | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
@@ -367,6 +418,7 @@ function refreshBrowserVoiceMetadata() {
   const bestSa = pickBestSanskritBrowserVoice();
   const bestBn = pickBestBengaliBrowserVoice();
   const bestMr = pickBestMarathiBrowserVoice();
+  const bestKn = pickBestKannadaBrowserVoice();
   updateState({
     browserVoiceName: bestSa?.name ?? null,
     browserVoiceLang: bestSa?.lang ?? null,
@@ -374,6 +426,8 @@ function refreshBrowserVoiceMetadata() {
     bengaliBrowserVoiceLang: bestBn?.lang ?? null,
     marathiBrowserVoiceName: bestMr?.name ?? null,
     marathiBrowserVoiceLang: bestMr?.lang ?? null,
+    kannadaBrowserVoiceName: bestKn?.name ?? null,
+    kannadaBrowserVoiceLang: bestKn?.lang ?? null,
   });
 }
 
@@ -452,6 +506,8 @@ export function switchToInstantDeviceVoiceAndReplay() {
       speakViaBrowserBengaliVoice(req.key, req.text);
     } else if (req.language === 'mr') {
       speakViaBrowserMarathiVoice(req.key, req.text);
+    } else if (req.language === 'kn') {
+      speakViaBrowserKannadaVoice(req.key, req.text);
     } else {
       speakViaBrowserSanskritVoice(req.key, req.text);
     }
@@ -583,6 +639,8 @@ export async function resumeSpeech() {
         speakViaBrowserBengaliVoice(currentSpeechReq.key, currentSpeechReq.text);
       } else if (currentSpeechReq.language === 'mr') {
         speakViaBrowserMarathiVoice(currentSpeechReq.key, currentSpeechReq.text);
+      } else if (currentSpeechReq.language === 'kn') {
+        speakViaBrowserKannadaVoice(currentSpeechReq.key, currentSpeechReq.text);
       } else {
         speakViaBrowserSanskritVoice(currentSpeechReq.key, currentSpeechReq.text);
       }
@@ -714,7 +772,7 @@ async function speakViaServerTts(
   transliteration?: string,
   nonce?: number,
   signal?: AbortSignal,
-  language: 'sa' | 'bn' | 'mr' = 'sa'
+  language: 'sa' | 'bn' | 'mr' | 'kn' = 'sa'
 ): Promise<void> {
   const voice = provider === 'gemini' ? state.geminiVoice : state.hfApiModel || 'huggingface';
   const cacheKey = `${language}|${provider}|${voice}|${originalText}`;
@@ -949,6 +1007,104 @@ function speakViaBrowserMarathiVoice(key: string, originalText: string) {
   }
 }
 
+function speakViaBrowserKannadaVoice(key: string, originalText: string) {
+  if (
+    typeof window === 'undefined' ||
+    !('speechSynthesis' in window) ||
+    !('SpeechSynthesisUtterance' in window)
+  ) {
+    updateState({
+      activeKey: null,
+      activeMode: null,
+      phase: 'idle',
+      vagdhenuProgress: null,
+      error: 'Speech playback is not supported in this browser.',
+    });
+    return;
+  }
+
+  const cached = browserCache.get(`kn|${key}`);
+  const voice = cached?.voice ?? pickBestKannadaBrowserVoice();
+  let spokenText = cached?.spokenText;
+  let lang = cached?.lang;
+
+  if (!spokenText) {
+    const hasTrueKannada = voice ? isTrueKannadaVoice(voice) : false;
+    spokenText = hasTrueKannada ? originalText : kannadaToPhoneticVoiceFallback(originalText);
+    lang = hasTrueKannada ? voice?.lang || 'kn-IN' : voice?.lang || 'en-IN';
+    browserCache.set(`kn|${key}`, { spokenText, voice, lang });
+  }
+
+  if (!state.cachedKeys.includes(key)) {
+    updateState({ cachedKeys: [...state.cachedKeys, key] });
+  }
+
+  const wasBusy =
+    window.speechSynthesis.speaking ||
+    window.speechSynthesis.pending ||
+    window.speechSynthesis.paused;
+
+  if (wasBusy) {
+    window.speechSynthesis.cancel();
+  }
+
+  const runSpeak = () => {
+    const utterance = new SpeechSynthesisUtterance(spokenText);
+    if (voice) {
+      utterance.voice = voice;
+      utterance.lang = voice.lang;
+    } else if (lang) {
+      utterance.lang = lang;
+    }
+
+    utterance.rate = state.speed === 'slow' ? 0.74 : 0.92;
+    utterance.pitch = 1.0;
+
+    if (voice) {
+      updateState({
+        kannadaBrowserVoiceName: voice.name,
+        kannadaBrowserVoiceLang: voice.lang,
+      });
+    }
+
+    updateState({
+      activeKey: key,
+      lastPlayedKey: key,
+      activeMode: 'speech',
+      phase: 'speaking',
+      vagdhenuProgress: null,
+      error: null,
+    });
+
+    utterance.onend = () => {
+      if (state.activeKey === key) {
+        updateState({ activeKey: null, activeMode: null, phase: 'idle', lastPlayedKey: key });
+      }
+    };
+
+    utterance.onerror = (ev) => {
+      if (state.activeKey === key) {
+        const msg =
+          ev.error && ev.error !== 'interrupted' && ev.error !== 'canceled'
+            ? `Browser voice playback error (${ev.error}).`
+            : null;
+        updateState({ activeKey: null, activeMode: null, phase: 'idle', error: msg });
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  };
+
+  if (wasBusy) {
+    pendingSpeakTimer = window.setTimeout(() => {
+      pendingSpeakTimer = null;
+      runSpeak();
+    }, 60);
+  } else {
+    runSpeak();
+  }
+}
+
 function speakViaBrowserSanskritVoice(key: string, originalText: string) {
   if (
     typeof window === 'undefined' ||
@@ -1058,15 +1214,21 @@ export async function replaySanskrit(options: {
   key: string;
   text: string;
   transliteration?: string;
-  language?: 'sa' | 'bn' | 'mr';
+  language?: 'sa' | 'bn' | 'mr' | 'kn';
 }) {
   initSpeechSupport();
 
   const originalText = options.text.trim();
   if (!originalText) return;
 
-  const lang: 'sa' | 'bn' | 'mr' =
-    options.language === 'bn' ? 'bn' : options.language === 'mr' ? 'mr' : 'sa';
+  const lang: 'sa' | 'bn' | 'mr' | 'kn' =
+    options.language === 'bn'
+      ? 'bn'
+      : options.language === 'mr'
+      ? 'mr'
+      : options.language === 'kn'
+      ? 'kn'
+      : 'sa';
 
   cancelInternalPlayback(false);
   const myNonce = playbackNonce;
@@ -1081,7 +1243,7 @@ export async function replaySanskrit(options: {
 
   const pref = state.enginePreference;
 
-  if (lang === 'bn' || lang === 'mr') {
+  if (lang === 'bn' || lang === 'mr' || lang === 'kn') {
     if (pref === 'gemini' || (pref === 'auto' && state.geminiConfigured)) {
       try {
         await speakViaServerTts(
@@ -1097,6 +1259,8 @@ export async function replaySanskrit(options: {
       } catch (err) {
         if (isAbortError(err) || playbackNonce !== myNonce) return;
         if (pref === 'gemini') {
+          const langLabel =
+            lang === 'bn' ? 'Bengali' : lang === 'mr' ? 'Marathi' : 'Kannada';
           updateState({
             activeKey: null,
             activeMode: null,
@@ -1105,7 +1269,7 @@ export async function replaySanskrit(options: {
             error:
               err instanceof Error
                 ? err.message
-                : `Unable to synthesize ${lang === 'bn' ? 'Bengali' : 'Marathi'} audio.`,
+                : `Unable to synthesize ${langLabel} audio.`,
           });
           return;
         }
@@ -1114,8 +1278,10 @@ export async function replaySanskrit(options: {
 
     if (lang === 'bn') {
       speakViaBrowserBengaliVoice(options.key, originalText);
-    } else {
+    } else if (lang === 'mr') {
       speakViaBrowserMarathiVoice(options.key, originalText);
+    } else {
+      speakViaBrowserKannadaVoice(options.key, originalText);
     }
     return;
   }
@@ -1237,7 +1403,7 @@ export async function speakSanskrit(options: {
   key: string;
   text: string;
   transliteration?: string;
-  language?: 'sa' | 'bn' | 'mr';
+  language?: 'sa' | 'bn' | 'mr' | 'kn';
 }) {
   initSpeechSupport();
 

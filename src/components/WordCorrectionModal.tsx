@@ -46,9 +46,10 @@ export function WordCorrectionModal({
   const { user, signingIn, signInWithGoogle } = useAuth();
   const isBn = language === 'bn';
   const isMr = language === 'mr';
-  const langLabel = isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit';
-  const scriptName = isBn ? 'Bengali Script' : 'Devanagari';
-  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
+  const isKn = language === 'kn';
+  const langLabel = isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit';
+  const scriptName = isBn ? 'Bengali Script' : isKn ? 'Kannada Script' : 'Devanagari';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : isKn ? 'font-kn' : 'font-sa';
   const isSentenceMcq = Boolean(mcq);
   const effectiveScope: CorrectionScope = mcq ? 'sentence_mcq' : initialScope ?? 'meaning';
 
@@ -523,6 +524,8 @@ export function WordCorrectionModal({
                     ? 'Explain the spelling, translation, Bengali gloss, or contextual clue correction...'
                     : isMr
                     ? 'Explain the spelling, translation, Marathi gloss, or contextual clue correction...'
+                    : isKn
+                    ? 'Explain the spelling, translation, Kannada gloss, or contextual clue correction...'
                     : 'Explain the sandhi, spelling, translation, or contextual clue correction...'
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:outline-none"
@@ -637,7 +640,7 @@ export function WordCorrectionModal({
                 className="flex items-center justify-between text-xs font-medium text-slate-700"
               >
                 <span>
-                  Example {langLabel} Sentence{isBn || isMr ? '' : ' / Verse'}
+                  Example {langLabel} Sentence{isBn || isMr || isKn ? '' : ' / Verse'}
                 </span>
                 {effectiveScope === 'example_sentence' && (
                   <span className="text-[11px] font-semibold text-[#1E40AF]">

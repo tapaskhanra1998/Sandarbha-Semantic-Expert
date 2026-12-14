@@ -40,7 +40,8 @@ export function LearnByContextScreen({
 }: LearnByContextScreenProps) {
   const isBn = language === 'bn';
   const isMr = language === 'mr';
-  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
+  const isKn = language === 'kn';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : isKn ? 'font-kn' : 'font-sa';
   const { user } = useAuth();
   const [clueVisible, setClueVisible] = useState(true);
   const [wordSearch, setWordSearch] = useState('');
@@ -156,7 +157,7 @@ export function LearnByContextScreen({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Examine how surrounding words, inflections, and domain cues resolve polysemy in{' '}
-            {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'}.
+            {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'}.
           </p>
         </div>
 
@@ -193,6 +194,8 @@ export function LearnByContextScreen({
                 ? 'Find word (অর্থ, পাত্র...)'
                 : isMr
                 ? 'Find word (अर्थ, पात्र, काटा...)'
+                : isKn
+                ? 'Find word (ಅರ್ಥ, ದೊರೆ, ಕಟ್ಟು...)'
                 : 'Find word (पत्र, bala...)'
             }
             aria-label="Search words with context examples"
@@ -385,8 +388,8 @@ export function LearnByContextScreen({
           {!clueVisible ? (
             <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-600">
               Clues are hidden so you can deduce the meaning from the{' '}
-              {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} sentence first. Click &ldquo;Reveal
-              Clues&rdquo; to inspect the linguistic reasoning.
+              {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'} sentence first.
+              Click &ldquo;Reveal Clues&rdquo; to inspect the linguistic reasoning.
             </div>
           ) : (
             <div className="space-y-4">

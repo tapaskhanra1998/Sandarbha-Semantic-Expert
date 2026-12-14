@@ -71,15 +71,23 @@ function toUtf8BomCsv(headers: string[], rows: Array<Array<unknown>>): string {
 
 export function buildAdminDatasetManifest(
   ds: EditorialDataset,
-  language: 'sa' | 'bn' | 'mr' = 'sa'
+  language: 'sa' | 'bn' | 'mr' | 'kn' = 'sa'
 ): AdminDatasetManifest {
   const curatedSource =
-    language === 'bn' ? 'Curated Bengali' : language === 'mr' ? 'Curated Marathi' : 'Amarakosha';
+    language === 'bn'
+      ? 'Curated Bengali'
+      : language === 'mr'
+      ? 'Curated Marathi'
+      : language === 'kn'
+      ? 'Curated Kannada'
+      : 'Amarakosha';
   const wordnetSource =
     language === 'bn'
       ? 'Bengali WordNet'
       : language === 'mr'
       ? 'Marathi WordNet'
+      : language === 'kn'
+      ? 'Kannada WordNet'
       : 'Sanskrit WordNet';
 
   const amarakoshaMeaningsCount = ds.meanings.filter((m) => m.source_name === curatedSource).length;
@@ -213,22 +221,32 @@ function buildCombinedSourceCsv(
 export function generateExportFile(
   ds: EditorialDataset,
   key: ExportArchiveKey,
-  language: 'sa' | 'bn' | 'mr' = 'sa'
+  language: 'sa' | 'bn' | 'mr' | 'kn' = 'sa'
 ): GeneratedExportFile {
   const prefix =
     language === 'bn'
       ? 'sandarbha-bengali'
       : language === 'mr'
       ? 'sandarbha-marathi'
+      : language === 'kn'
+      ? 'sandarbha-kannada'
       : 'sandarbha';
   const wordnetSource =
     language === 'bn'
       ? 'Bengali WordNet'
       : language === 'mr'
       ? 'Marathi WordNet'
+      : language === 'kn'
+      ? 'Kannada WordNet'
       : 'Sanskrit WordNet';
   const curatedSource =
-    language === 'bn' ? 'Curated Bengali' : language === 'mr' ? 'Curated Marathi' : 'Amarakosha';
+    language === 'bn'
+      ? 'Curated Bengali'
+      : language === 'mr'
+      ? 'Curated Marathi'
+      : language === 'kn'
+      ? 'Curated Kannada'
+      : 'Amarakosha';
 
   switch (key) {
     case 'full_json': {
@@ -529,7 +547,7 @@ export function generateExportFile(
       return {
         key,
         filename:
-          language === 'bn' || language === 'mr'
+          language === 'bn' || language === 'mr' || language === 'kn'
             ? `${prefix}-curated-processed.json`
             : 'sandarbha-amarakosha-processed.json',
         mimeType: 'application/json;charset=utf-8',
@@ -547,7 +565,7 @@ export function generateExportFile(
       return {
         key,
         filename:
-          language === 'bn' || language === 'mr'
+          language === 'bn' || language === 'mr' || language === 'kn'
             ? `${prefix}-curated-processed.csv`
             : 'sandarbha-amarakosha-processed.csv',
         mimeType: 'text/csv;charset=utf-8',

@@ -55,8 +55,9 @@ export function HomeScreen({
   const { user, isAdmin, signingIn, signInWithGoogle } = useAuth();
   const isBn = language === 'bn';
   const isMr = language === 'mr';
-  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : 'font-sa';
-  const demoMcqId = isBn ? 'BQ001' : isMr ? 'MQ001' : 'Q001';
+  const isKn = language === 'kn';
+  const scriptFont = isBn ? 'font-bn' : isMr ? 'font-mr' : isKn ? 'font-kn' : 'font-sa';
+  const demoMcqId = isBn ? 'BQ001' : isMr ? 'MQ001' : isKn ? 'KQ001' : 'Q001';
   const featuredMcq = useMemo(
     () => verifiedMcqs.find((q) => q.mcq_id === demoMcqId) ?? verifiedMcqs[0] ?? null,
     [verifiedMcqs, demoMcqId]
@@ -174,6 +175,8 @@ export function HomeScreen({
                   ? 'Welcome to Sandarbha বাংলা · Context-Aware Bengali Learning System'
                   : isMr
                   ? 'Welcome to Sandarbha मराठी · Context-Aware Marathi Learning System'
+                  : isKn
+                  ? 'Welcome to Sandarbha ಕನ್ನಡ · Context-Aware Kannada Learning System'
                   : 'Welcome to Sandarbha · Context-Aware Sanskrit Learning System'}
               </p>
               <h1 className="font-display text-2xl font-semibold tracking-tight text-slate-900 sm:text-4xl">
@@ -182,6 +185,8 @@ export function HomeScreen({
                     ? 'প্রসঙ্গেই অর্থের প্রকাশ।'
                     : isMr
                     ? 'संदर्भातच अर्थ प्रकट होतो।'
+                    : isKn
+                    ? 'ಸಂದರ್ಭದಲ್ಲಿಯೇ ಅರ್ಥದ ಅರಿವು.'
                     : 'अर्थः सन्दर्भे प्रकाशते।'}
                 </span>
                 Discover meaning through context.
@@ -191,6 +196,8 @@ export function HomeScreen({
                   ? `Meaning becomes clear through context. Explore polysemous Bengali words across Bengali WordNet and our curated Bengali lexicon, study grammatical clues in real sentences, and practice with ${verifiedMcqs.length.toLocaleString()} verified contextual MCQs.`
                   : isMr
                   ? `Meaning becomes clear through context. Explore polysemous Marathi words across Marathi WordNet and our curated Marathi lexicon, study grammatical clues in real sentences, and practice with ${verifiedMcqs.length.toLocaleString()} verified contextual MCQs.`
+                  : isKn
+                  ? `Meaning becomes clear through context. Explore polysemous Kannada words across Kannada WordNet and our curated Kannada lexicon, study grammatical clues in real sentences, and practice with ${verifiedMcqs.length.toLocaleString()} verified contextual MCQs.`
                   : `Meaning becomes clear through context. Explore polysemous Sanskrit words across Amarakosha and Sanskrit WordNet, study grammatical clues in real sentences, and practice with ${verifiedMcqs.length.toLocaleString()} verified contextual MCQs.`}
               </p>
             </div>
@@ -209,6 +216,8 @@ export function HomeScreen({
                         ? 'Search Bengali word, transliteration, or meaning (e.g., অর্থ, পাত্র, খোলা, tara)...'
                         : isMr
                         ? 'Search Marathi word, transliteration, or meaning (e.g., अर्थ, फळ, पात्र, काळ, paan)...'
+                        : isKn
+                        ? 'Search Kannada word, transliteration, or meaning (e.g., ಅರ್ಥ, ದೊರೆ, ಕಟ್ಟು, ಕಾಲ, tere)...'
                         : 'Search Sanskrit word, transliteration, or meaning (e.g., बल, guru, रस)...'
                     }
                     aria-label={
@@ -216,6 +225,8 @@ export function HomeScreen({
                         ? 'Search Bengali words'
                         : isMr
                         ? 'Search Marathi words'
+                        : isKn
+                        ? 'Search Kannada words'
                         : 'Search Sanskrit words'
                     }
                     className="min-h-[44px] w-full rounded-lg border border-slate-300 bg-slate-50/70 py-2.5 pl-10 pr-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#1E40AF] focus:bg-white focus:outline-none"
@@ -261,6 +272,8 @@ export function HomeScreen({
                     ? 'Curated Bengali · Core-1'
                     : isMr
                     ? 'Curated Marathi · Core-1'
+                    : isKn
+                    ? 'Curated Kannada · Core-1'
                     : 'Amarakosha 2.8.17'}
                 </span>
               </div>
@@ -282,6 +295,14 @@ export function HomeScreen({
                       </span>{' '}
                       पूर्णपणे बदलतो.
                     </p>
+                  ) : isKn ? (
+                    <p className="font-kn text-lg sm:text-xl font-medium text-slate-900">
+                      ಸಂದರ್ಭ ಬದಲಾದಂತೆ ಒಂದೇ ಕನ್ನಡ ಪದದ{' '}
+                      <span className="rounded bg-[#E0E7FF] px-1.5 py-0.5 font-semibold text-[#1E3A8A]">
+                        ಅರ್ಥವು
+                      </span>{' '}
+                      ಸಂಪೂರ್ಣವಾಗಿ ಬದಲಾಗುತ್ತದೆ.
+                    </p>
                   ) : (
                     <p className="font-sa text-lg sm:text-xl font-medium text-slate-900">
                       सैनिकानां{' '}
@@ -295,9 +316,17 @@ export function HomeScreen({
                     <PronounceButton
                       speechKey={`home-featured-word-${language}`}
                       language={language}
-                      text={isBn ? 'অর্থ' : isMr ? 'अर्थ' : 'बलम्'}
-                      transliteration={isBn || isMr ? 'artha' : 'balam'}
-                      label={isBn ? 'Listen অর্থ' : isMr ? 'Listen अर्थ' : 'Listen बलम्'}
+                      text={isBn ? 'অর্থ' : isMr ? 'अर्थ' : isKn ? 'ಅರ್ಥ' : 'बलम्'}
+                      transliteration={isBn || isMr || isKn ? 'artha' : 'balam'}
+                      label={
+                        isBn
+                          ? 'Listen অর্থ'
+                          : isMr
+                          ? 'Listen अर्थ'
+                          : isKn
+                          ? 'Listen ಅರ್ಥ'
+                          : 'Listen बलम्'
+                      }
                       size="sm"
                       variant="primary"
                     />
@@ -309,6 +338,8 @@ export function HomeScreen({
                           ? 'নতুন বিদ্যালয়টি স্থাপনের জন্য বিপুল অর্থের প্রয়োজন হয়েছিল।'
                           : isMr
                           ? 'संदर्भ बदलल्यास एकाच मराठी शब्दाचा अर्थ पूर्णपणे बदलतो.'
+                          : isKn
+                          ? 'ಸಂದರ್ಭ ಬದಲಾದಂತೆ ಒಂದೇ ಕನ್ನಡ ಪದದ ಅರ್ಥವು ಸಂಪೂರ್ಣವಾಗಿ ಬದಲಾಗುತ್ತದೆ.'
                           : 'सैनिकानां बलं विशालम् अस्ति।'
                       }
                       size="sm"
@@ -321,6 +352,8 @@ export function HomeScreen({
                     ? 'A large amount of money was needed to establish the new school.'
                     : isMr
                     ? 'When context changes, the meaning of the very same Marathi word changes completely.'
+                    : isKn
+                    ? 'As context changes, the meaning of the very same Kannada word changes completely.'
                     : "The soldiers' army is large."}
                 </p>
               </div>
@@ -348,6 +381,18 @@ export function HomeScreen({
                     <span className="font-mr font-medium">शब्दाचा</span> (of a word) narrow{' '}
                     <span className="font-mr font-medium">अर्थ</span> from wealth or purpose to
                     linguistic meaning.
+                  </p>
+                </div>
+              ) : isKn ? (
+                <div className="space-y-1.5 text-sm text-slate-700">
+                  <p className="font-medium text-slate-900">
+                    Why &ldquo;Lexical meaning / sense (ಪದದ ತಾತ್ಪರ್ಯ)&rdquo;?
+                  </p>
+                  <p className="text-slate-600 leading-relaxed">
+                    The nouns <span className="font-kn font-medium">ಸಂದರ್ಭ</span> (context) and{' '}
+                    <span className="font-kn font-medium">ಪದದ</span> (of a word) narrow{' '}
+                    <span className="font-kn font-medium">ಅರ್ಥವು</span> from monetary wealth or
+                    purpose to linguistic meaning.
                   </p>
                 </div>
               ) : (
@@ -440,8 +485,9 @@ export function HomeScreen({
               How to Use Sandarbha
             </h2>
             <p className="text-xs text-slate-500">
-              Quick 4-step guide to learning {isBn ? 'Bengali' : isMr ? 'Marathi' : 'Sanskrit'} words
-              through sentence context
+              Quick 4-step guide to learning{' '}
+              {isBn ? 'Bengali' : isMr ? 'Marathi' : isKn ? 'Kannada' : 'Sanskrit'} words through
+              sentence context
             </p>
           </div>
           <button
@@ -473,6 +519,8 @@ export function HomeScreen({
                   ? 'Search any Bengali or Romanized headword, listen in Bengali pronunciation, and compare Bengali WordNet and curated senses.'
                   : isMr
                   ? 'Search any Devanagari or Romanized Marathi headword, listen in Marathi pronunciation, and compare Marathi WordNet and curated senses.'
+                  : isKn
+                  ? 'Search any Kannada script or ISO-15919 headword, listen in Kannada pronunciation, and compare Kannada WordNet and curated senses.'
                   : 'Search any Devanagari or IAST headword, listen in Indic accent, and compare Amarakosha and Sanskrit WordNet senses.'}
               </p>
             </div>
@@ -526,6 +574,8 @@ export function HomeScreen({
                   ? 'Discover multiple meanings and verified citations from Bengali WordNet and Curated Bengali lexicon.'
                   : isMr
                   ? 'Discover multiple meanings and verified citations from Marathi WordNet and Curated Marathi lexicon.'
+                  : isKn
+                  ? 'Discover multiple meanings and verified citations from Kannada WordNet and Curated Kannada lexicon.'
                   : 'Discover multiple meanings and verified citations from Amarakosha and Sanskrit WordNet.'}
               </p>
             </div>

@@ -11,6 +11,7 @@ interface LanguageDropdownProps {
   onSwitchLanguage: (lang: CorpusLanguage) => void;
   align?: 'left' | 'right';
   compactOnMobile?: boolean;
+  variant?: 'default' | 'header';
 }
 
 export function LanguageDropdown({
@@ -18,6 +19,7 @@ export function LanguageDropdown({
   onSwitchLanguage,
   align = 'right',
   compactOnMobile = false,
+  variant = 'default',
 }: LanguageDropdownProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -46,6 +48,15 @@ export function LanguageDropdown({
     };
   }, [open]);
 
+  const triggerClasses =
+    variant === 'header'
+      ? open
+        ? 'border-amber-300 bg-white/20 text-white shadow-sm ring-2 ring-amber-400/40'
+        : 'border-white/25 bg-white/10 text-white hover:bg-white/20 hover:border-white/40'
+      : open
+      ? 'border-[#1E40AF] bg-[#DBEAFE] text-[#1E3A8A] shadow-sm ring-2 ring-[#BFDBFE]'
+      : 'border-[#93C5FD] bg-[#EFF6FF] text-[#1E3A8A] hover:bg-[#DBEAFE] hover:border-[#60A5FA]';
+
   return (
     <div ref={containerRef} className="relative inline-block text-left">
       <button
@@ -54,28 +65,42 @@ export function LanguageDropdown({
         aria-expanded={open}
         aria-label={`Select language edition (current: ${current.name})`}
         onClick={() => setOpen((prev) => !prev)}
-        className={`inline-flex items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-1.5 min-h-[38px] text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1E40AF] ${
-          open
-            ? 'border-[#1E40AF] bg-[#DBEAFE] text-[#1E3A8A] shadow-sm ring-2 ring-[#BFDBFE]'
-            : 'border-[#93C5FD] bg-[#EFF6FF] text-[#1E3A8A] hover:bg-[#DBEAFE] hover:border-[#60A5FA]'
-        }`}
+        className={`inline-flex items-center gap-2 rounded-lg border px-2.5 sm:px-3 py-1.5 min-h-[38px] text-xs font-medium transition-all whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400 ${triggerClasses}`}
       >
-        <Languages className="h-3.5 w-3.5 text-[#1E40AF] shrink-0" />
+        <Languages
+          className={`h-3.5 w-3.5 shrink-0 ${
+            variant === 'header' ? 'text-amber-300' : 'text-[#1E40AF]'
+          }`}
+        />
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-flex items-center justify-center rounded bg-[#1E40AF] px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold tracking-wide text-white">
+          <span
+            className={`inline-flex items-center justify-center rounded px-1.5 py-0.5 font-mono-tabular text-[10px] font-semibold tracking-wide ${
+              variant === 'header'
+                ? 'bg-[#D97706] text-white'
+                : 'bg-[#1E40AF] text-white'
+            }`}
+          >
             {current.badgeText}
           </span>
-          <span className={`${current.scriptClass} font-semibold text-slate-900`}>
+          <span
+            className={`${current.scriptClass} font-semibold ${
+              variant === 'header' ? 'text-white' : 'text-slate-900'
+            }`}
+          >
             {current.nativeName}
           </span>
-          <span className={`${compactOnMobile ? 'hidden sm:inline' : 'inline'} text-slate-600`}>
+          <span
+            className={`${compactOnMobile ? 'hidden sm:inline' : 'inline'} ${
+              variant === 'header' ? 'text-slate-200' : 'text-slate-600'
+            }`}
+          >
             ({current.name})
           </span>
         </span>
         <ChevronDown
-          className={`h-3.5 w-3.5 text-[#1E40AF] transition-transform shrink-0 ${
-            open ? 'rotate-180' : ''
-          }`}
+          className={`h-3.5 w-3.5 transition-transform shrink-0 ${
+            variant === 'header' ? 'text-amber-300' : 'text-[#1E40AF]'
+          } ${open ? 'rotate-180' : ''}`}
         />
       </button>
 

@@ -14,7 +14,7 @@ import {
 } from './server/data/datasetStore.js';
 
 function parseServerLang(raw: unknown): ServerCorpusLanguage {
-  return raw === 'bn' ? 'bn' : raw === 'mr' ? 'mr' : 'sa';
+  return raw === 'bn' ? 'bn' : raw === 'mr' ? 'mr' : raw === 'kn' ? 'kn' : 'sa';
 }
 import { ALL_ARCHIVE_KEYS, type ExportArchiveKey } from './shared/datasetExporter.js';
 import {
@@ -262,6 +262,7 @@ async function startServer() {
       ensureAdminArchivesInitialized('sa');
       ensureAdminArchivesInitialized('bn');
       ensureAdminArchivesInitialized('mr');
+      ensureAdminArchivesInitialized('kn');
     }, 50);
   });
 }

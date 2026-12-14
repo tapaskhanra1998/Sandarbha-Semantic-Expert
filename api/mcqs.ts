@@ -4,6 +4,7 @@ import {
   computeHydratedMcqs,
 } from '../shared/data/defaultDataset.js';
 import { buildInitialMarathiDataset } from '../shared/data/marathiDataset.js';
+import { buildInitialKannadaDataset } from '../shared/data/kannadaDataset.js';
 import type { VercelRequestLike, VercelResponseLike } from '../server/lib/vercelTypes.js';
 
 export default function handler(req: VercelRequestLike, res: VercelResponseLike) {
@@ -12,6 +13,8 @@ export default function handler(req: VercelRequestLike, res: VercelResponseLike)
       ? buildInitialBengaliDataset()
       : req.query?.lang === 'mr'
       ? buildInitialMarathiDataset()
+      : req.query?.lang === 'kn'
+      ? buildInitialKannadaDataset()
       : buildInitialEditorialDataset();
   let mcqs = computeHydratedMcqs(ds, true);
 

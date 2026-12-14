@@ -17,6 +17,7 @@ import {
   mergeImportedEntries,
 } from '../../shared/data/defaultDataset.js';
 import { buildInitialMarathiDataset } from '../../shared/data/marathiDataset.js';
+import { buildInitialKannadaDataset } from '../../shared/data/kannadaDataset.js';
 import {
   ALL_ARCHIVE_KEYS,
   buildAdminDatasetManifest,
@@ -29,6 +30,10 @@ import {
   mergeMarathiWordNetBundleIntoDataset,
   type CompactMarathiWordNetBundle,
 } from '../../shared/marathiWordnetLoader.js';
+import {
+  mergeKannadaWordNetBundleIntoDataset,
+  type CompactKannadaWordNetBundle,
+} from '../../shared/kannadaWordnetLoader.js';
 import type {
   EditorialDataset,
   HydratedMcq,
@@ -41,15 +46,17 @@ import {
   type CompactWordNetBundle,
 } from '../../shared/wordnetLoader.js';
 
-export type ServerCorpusLanguage = 'sa' | 'bn' | 'mr';
+export type ServerCorpusLanguage = 'sa' | 'bn' | 'mr' | 'kn';
 
 const DATA_DIR = path.resolve(process.cwd(), 'server/runtime-data');
 const ADMIN_ARCHIVE_DIR = path.join(DATA_DIR, 'admin-archives');
 const BENGALI_ADMIN_ARCHIVE_DIR = path.join(ADMIN_ARCHIVE_DIR, 'bengali');
 const MARATHI_ADMIN_ARCHIVE_DIR = path.join(ADMIN_ARCHIVE_DIR, 'marathi');
+const KANNADA_ADMIN_ARCHIVE_DIR = path.join(ADMIN_ARCHIVE_DIR, 'kannada');
 const EDITORIAL_FILE = path.join(DATA_DIR, 'editorial-dataset.json');
 const BENGALI_EDITORIAL_FILE = path.join(DATA_DIR, 'bengali-editorial-dataset.json');
 const MARATHI_EDITORIAL_FILE = path.join(DATA_DIR, 'marathi-editorial-dataset.json');
+const KANNADA_EDITORIAL_FILE = path.join(DATA_DIR, 'kannada-editorial-dataset.json');
 const PROGRESS_FILE = path.join(DATA_DIR, 'learner-attempts.json');
 const WORDNET_BUNDLE_PATH = path.resolve(process.cwd(), 'public/data/wordnet-polysemous.json');
 const AMARAKOSHA_BUNDLE_PATH = path.resolve(process.cwd(), 'public/data/amarakosha-polysemous.json');
@@ -60,6 +67,10 @@ const BENGALI_WORDNET_BUNDLE_PATH = path.resolve(
 const MARATHI_WORDNET_BUNDLE_PATH = path.resolve(
   process.cwd(),
   'public/data/marathi-wordnet-polysemous.json'
+);
+const KANNADA_WORDNET_BUNDLE_PATH = path.resolve(
+  process.cwd(),
+  'public/data/kannada-wordnet-polysemous.json'
 );
 
 export interface SavedAdminManifest extends AdminDatasetManifest {
@@ -105,13 +116,16 @@ function safeWriteText(dirPath: string, filePath: string, content: string): bool
 let cachedDatasetSa: EditorialDataset | null = null;
 let cachedDatasetBn: EditorialDataset | null = null;
 let cachedDatasetMr: EditorialDataset | null = null;
+let cachedDatasetKn: EditorialDataset | null = null;
 let cachedAttempts: LearnerAttempt[] | null = null;
 let cachedFullProcessedSa: EditorialDataset | null = null;
 let cachedFullProcessedBn: EditorialDataset | null = null;
 let cachedFullProcessedMr: EditorialDataset | null = null;
+let cachedFullProcessedKn: EditorialDataset | null = null;
 let initialArchiveSyncDoneSa = false;
 let initialArchiveSyncDoneBn = false;
 let initialArchiveSyncDoneMr = false;
+let initialArchiveSyncDoneKn = false;
 
 export function getEditorialDataset(language: ServerCorpusLanguage = 'sa'): EditorialDataset {
   if (language === 'bn') {
@@ -136,6 +150,18 @@ export function getEditorialDataset(language: ServerCorpusLanguage = 'sa'): Edit
     cachedDatasetMr = buildInitialMarathiDataset();
     safeWriteText(DATA_DIR, MARATHI_EDITORIAL_FILE, JSON.stringify(cachedDatasetMr, null, 2));
     return cachedDatasetMr;
+  }
+
+  if (language === 'kn') {
+    if (cachedDatasetKn) return cachedDatasetKn;
+    const parsed = safeReadJson<EditorialDataset>(KANNADA_EDITORIAL_FILE);
+    if (parsed && Array.isArray(parsed.mcqs) && parsed.mcqs.length > 0) {
+      cachedDatasetKn = parsed;
+      return cachedDatasetKn;
+    }
+    cachedDatasetKn = buildInitialKannadaDataset();
+    safeWriteText(DATA_DIR, KANNADA_EDITORIAL_FILE, JSON.stringify(cachedDatasetKn, null, 2));
+    return cachedDatasetKn;
   }
 
   if (cachedDatasetSa) return cachedDatasetSa;
@@ -188,6 +214,22 @@ export function getFullProcessedDataset(language: ServerCorpusLanguage = 'sa'): 
     return cachedFullProcessedMr;
   }
 
+  if (language === 'kn') {
+    if (cachedFullProcessedKn) return cachedFullProcessedKn;
+
+    let full = buildInitialKannadaDataset();
+    const knWnBundle = safeReadJson<CompactKannadaWordNetBundle>(KANNADA_WORDNET_BUNDLE_PATH);
+    if (knWnBundle && Array.isArray(knWnBundle.words)) {
+      full = mergeKannadaWordNetBundleIntoDataset(full, knWnBundle);
+    }
+
+    const editorial = getEditorialDataset('kn');
+    full = mergeEditorialDatasets(full, editorial);
+
+    cachedFullProcessedKn = full;
+    return cachedFullProcessedKn;
+  }
+
   if (cachedFullProcessedSa) return cachedFullProcessedSa;
 
   let full = buildInitialEditorialDataset();
@@ -223,6 +265,7 @@ export function syncProcessedAdminArchives(
   if (overrideDataset) {
     if (language === 'bn') cachedFullProcessedBn = full;
     else if (language === 'mr') cachedFullProcessedMr = full;
+    else if (language === 'kn') cachedFullProcessedKn = full;
     else cachedFullProcessedSa = full;
   }
 
@@ -231,12 +274,16 @@ export function syncProcessedAdminArchives(
       ? BENGALI_ADMIN_ARCHIVE_DIR
       : language === 'mr'
       ? MARATHI_ADMIN_ARCHIVE_DIR
+      : language === 'kn'
+      ? KANNADA_ADMIN_ARCHIVE_DIR
       : ADMIN_ARCHIVE_DIR;
   const archiveRelPath =
     language === 'bn'
       ? 'server/runtime-data/admin-archives/bengali'
       : language === 'mr'
       ? 'server/runtime-data/admin-archives/marathi'
+      : language === 'kn'
+      ? 'server/runtime-data/admin-archives/kannada'
       : 'server/runtime-data/admin-archives';
 
   const baseManifest = buildAdminDatasetManifest(full, language);
@@ -275,6 +322,7 @@ export function syncProcessedAdminArchives(
   );
   if (language === 'bn') initialArchiveSyncDoneBn = true;
   else if (language === 'mr') initialArchiveSyncDoneMr = true;
+  else if (language === 'kn') initialArchiveSyncDoneKn = true;
   else initialArchiveSyncDoneSa = true;
   return savedManifest;
 }
@@ -285,6 +333,8 @@ export function ensureAdminArchivesInitialized(language: ServerCorpusLanguage = 
       ? initialArchiveSyncDoneBn
       : language === 'mr'
       ? initialArchiveSyncDoneMr
+      : language === 'kn'
+      ? initialArchiveSyncDoneKn
       : initialArchiveSyncDoneSa;
   if (alreadyDone) return;
 
@@ -293,6 +343,8 @@ export function ensureAdminArchivesInitialized(language: ServerCorpusLanguage = 
       ? BENGALI_ADMIN_ARCHIVE_DIR
       : language === 'mr'
       ? MARATHI_ADMIN_ARCHIVE_DIR
+      : language === 'kn'
+      ? KANNADA_ADMIN_ARCHIVE_DIR
       : ADMIN_ARCHIVE_DIR;
   const manifestPath = path.join(targetDir, 'manifest.json');
   const existing = safeReadJson<SavedAdminManifest>(manifestPath);
@@ -305,6 +357,7 @@ export function ensureAdminArchivesInitialized(language: ServerCorpusLanguage = 
     ) {
       if (language === 'bn') initialArchiveSyncDoneBn = true;
       else if (language === 'mr') initialArchiveSyncDoneMr = true;
+      else if (language === 'kn') initialArchiveSyncDoneKn = true;
       else initialArchiveSyncDoneSa = true;
       return;
     }
@@ -338,6 +391,14 @@ export function saveEditorialDataset(
     safeWriteText(DATA_DIR, MARATHI_EDITORIAL_FILE, JSON.stringify(next, null, 2));
     syncProcessedAdminArchives(undefined, 'mr');
     return cachedDatasetMr;
+  }
+
+  if (language === 'kn') {
+    cachedDatasetKn = next;
+    cachedFullProcessedKn = null;
+    safeWriteText(DATA_DIR, KANNADA_EDITORIAL_FILE, JSON.stringify(next, null, 2));
+    syncProcessedAdminArchives(undefined, 'kn');
+    return cachedDatasetKn;
   }
 
   cachedDatasetSa = next;

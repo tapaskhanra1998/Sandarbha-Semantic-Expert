@@ -5,6 +5,7 @@ import {
   mergeImportedEntries,
 } from '../../shared/data/defaultDataset.js';
 import { buildInitialMarathiDataset } from '../../shared/data/marathiDataset.js';
+import { buildInitialKannadaDataset } from '../../shared/data/kannadaDataset.js';
 import type { HydratedMcq, MeaningRecord } from '../../shared/types.js';
 import { verifyAdminAuthorizationHeader } from '../../server/lib/adminAuth.js';
 import type { VercelRequestLike, VercelResponseLike } from '../../server/lib/vercelTypes.js';
@@ -27,6 +28,8 @@ export default async function handler(req: VercelRequestLike, res: VercelRespons
       ? buildInitialBengaliDataset()
       : lang === 'mr'
       ? buildInitialMarathiDataset()
+      : lang === 'kn'
+      ? buildInitialKannadaDataset()
       : buildInitialEditorialDataset();
 
   const meanings = Array.isArray(req.body?.meanings)
